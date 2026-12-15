@@ -21,14 +21,67 @@ export function observedSoldRowIdentities(run, window) {
   const linked = identities.filter(Boolean);
   let duplicate = new Set(linked).size !== linked.length;
   // Also catch a repeated row when one page had a link and another did not.
-  const signatures = rows.map(rowSignature);
+  const { signatures, counts } = rowSignatures(rows);
   identities.forEach((identity, index) => {
-    if (identity?.startsWith("observed:") && signatures.some((signature, other) => other !== index && signature === signatures[index])) duplicate = true;
+    // A recent linkless row has no eligible identity at all. It still
+    // blocks a repeated result rather than qualifying for the older exception.
+    if (!identity?.startsWith("item:") && rows[index].cells?.length === 8 &&
+        counts.get(signatures[index]) > 1) duplicate = true;
   });
   return { missing: identities.some(identity => !identity), duplicate };
+}
+
+function rowSignatures(rows) {
+  const signatures = rows.map(rowSignature);
+  const counts = new Map();
+  for (const key of signatures) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return { signatures, counts };
 }
 
 function rowSignature(row) {
   const cells = row.cells ?? [];
   return JSON.stringify([0, 2, 3, 4, 5, 7].map(index => clean(cells[index])));
+}
+
+// A repeated, linkless row can be two indistinguishable results on the
+// same page. A second observation of that exact page can establish that
+// pagination finished. It can never establish the identity of either sale.
+export function confirmedSamePageRedactions(run, window, now) {
+  const check = run.recheckedPage;
+  if (!check || window?.duration !== 365 || run.captureMethod !== "visible_browser" ||
+      run.completePagination !== true || !Array.isArray(check.rows)) return false;
+  const at = Date.parse(check.capturedAt);
+  if (!(at > Date.parse(run.capturedAt) && at <= Number(now) && at - Date.parse(run.capturedAt) < 3600000)) return false;
+  let offset;
+  try {
+    const url = new URL(run.url), repeat = new URL(check.url);
+    const limit = Number(url.searchParams.get("limit"));
+    offset = Number(repeat.searchParams.get("offset"));
+    if (![10, 20, 50].includes(limit) || repeat.searchParams.getAll("offset").length !== 1 ||
+        !/^\d+$/.test(repeat.searchParams.get("offset")) ||
+        !Number.isInteger(offset) || offset < 0 || offset % limit ||
+        check.rows.length !== Math.min(limit, run.rows.length - offset)) return false;
+    url.searchParams.delete("offset");
+    repeat.searchParams.delete("offset");
+    if (url.href !== repeat.href) return false;
+  } catch { return false; }
+  if (JSON.stringify(run.rows.slice(offset, offset + check.rows.length)) !== JSON.stringify(check.rows)) return false;
+  const { signatures, counts } = rowSignatures(run.rows);
+  const repeats = new Map(), others = [];
+  for (const [index, row] of run.rows.entries()) {
+    const key = signatures[index];
+    if (counts.get(key) === 1) {
+      others.push(row);
+      continue;
+    }
+    if (index < offset || index >= offset + check.rows.length || row.listingLinkUnavailable !== true ||
+        row.itemUrl || row.href || row.url || !Array.isArray(row.cells) || row.cells.length !== 8) return false;
+    const sold = Date.parse(row.cells[7] + " UTC");
+    if (!(sold >= window.start && sold <= window.end - 90 * DAY)) return false;
+    const full = JSON.stringify(row.cells);
+    if (repeats.has(key) && repeats.get(key) !== full) return false;
+    repeats.set(key, full);
+  }
+  // Any other repeated identity (including any linked listing) still blocks.
+  return repeats.size > 0 && !observedSoldRowIdentities({ ...run, rows: others }, window).duplicate;
 }

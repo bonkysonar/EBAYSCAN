@@ -77,6 +77,11 @@ export function buildBaseResearchQuery(artist, title) {
     withoutLeadingArtist(decodeEntities(String(title ?? "")), normalizedArtist),
   );
   const withoutArtist = withoutLeadingArtist(normalizedTitle, normalizedArtist);
+  // With no artist, dropping the soundtrack qualifier can leave one common
+  // word shared by thousands of unrelated releases. Keep the title context.
+  if (!normalizedArtist && /^\S+$/.test(normalizedTitle) &&
+      /\bsoundtrack\b/i.test(title) && !/^soundtrack$/i.test(normalizedTitle))
+    return truncateQuery(normalizedTitle + " Soundtrack");
   return truncateQuery(
     cleanResearchText(
       normalizedArtist
@@ -105,7 +110,11 @@ export function normalizeResearchArtist(rawArtist = "") {
 export function normalizeResearchTitle(rawTitle = "") {
   // Remove complete merchandising annotations before format cleanup can
   // erase their identifying words (for example "[Blue Smoke 2 LP]").
-  const original = decodeEntities(String(rawTitle ?? "")).replace(
+  const original = decodeEntities(String(rawTitle ?? ""))
+    // The parenthesized imprint belongs to the Tone Poet series metadata.
+    // Leave it intact when it could be part of an actual album title.
+    .replace(/\s+\(Pacific Jazz\)(?=\s+(?:LP\s+)?\(Tone Poet (?:Vinyl )?Series\)\s*$)/i, "")
+    .replace(
     /[[(]([^\])]+)[\])]/g,
     (whole, inside) => /^(?:only\s*(?:@|at)?\s*best\s+buy|explicit\s+content|reissue)$/i.test(inside.trim()) ||
       /\b[1-9]\s*lps?\b/i.test(inside) ? " " : whole,

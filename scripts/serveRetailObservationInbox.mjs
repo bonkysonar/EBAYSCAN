@@ -101,6 +101,8 @@ createServer(async (req, res) => {
     const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
     const quality = research ? incoming.map(entry => {
       const result = assessSoldCapture(pages.find(row => row.url === entry.url && row.capturedAt === entry.capturedAt && row.captureConflict) ?? entry);
+      if (result.status === "collected_unpriced")
+        return `<li>${escape(entry.query)}: Search collected. Rechecked duplicates lack listing links. The entire table is excluded from pricing and sales counts.</li>`;
       return `<li>${escape(entry.query)}: ${result.status === "complete" ? "Complete verified capture" : "Saved for repair"}${result.repairs.length ? `<ul>${result.repairs.map(text => `<li>${escape(text)}</li>`).join("")}</ul>` : ""}</li>`;
     }).join("") : intake
       ? `<li>Archive retained: ${intake.summary.accepted} usable fresh pages, ${intake.summary.expired} expired, ${intake.summary.rejected} excluded for review.</li>` +

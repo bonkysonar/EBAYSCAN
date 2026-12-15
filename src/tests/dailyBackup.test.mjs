@@ -56,6 +56,15 @@ describe("one approved reserve per daily acquisition",()=>{
     state.manifest=frozenSelection(draft);
     expect(chooseBackup(state,draft,plan,now)).toBeNull();
   });
+  it("passes over a reserve outside the allowed vinyl category",()=>{
+    const {state,draft,plan}=setup();
+    draft.discoveryCandidates[3].crossListedMusic=true;
+    state.manifest=frozenSelection(draft);
+    expect(chooseBackup(state,draft,plan,now)).toMatchObject({rank:1});
+    draft.discoveryCandidates[4].crossListedMusic=true;
+    state.manifest=frozenSelection(draft);
+    expect(chooseBackup(state,draft,plan,now)).toBeNull();
+  });
   it("restores the same backup after interruption, preserves evidence and never publishes the blocked offer",()=>{
     const {state,draft,plan}=setup();
     const dir=mkdtempSync(join(tmpdir(),"daily-backup-"));
@@ -68,6 +77,17 @@ describe("one approved reserve per daily acquisition",()=>{
       installBackup(state,context);
       installBackup(state,context);
       const active = read(context.draftPath);
+      Object.assign(active.researchCandidates[1],{
+        releaseIdentityVersion:2,releaseIdentityCheckedAt:at,releaseIdentityStatus:"unknown",
+        activeEvidence:{status:"no_results"},ebayActiveSearchUpdatedAt:at,activeListingCount:0,
+      });
+      expect(()=>checkBackupSelection(state,active)).not.toThrow();
+      for (const patch of [{purchasePrice:1},{barcode:"other"},{available:false},{requireFastTurn:false},
+        {sourceUrl:"https://other.example"},{sourceRemainingQuantity:300},{retailEditionText:"other"}]) {
+        const changed=structuredClone(active);
+        Object.assign(changed.researchCandidates[1],patch);
+        expect(()=>checkBackupSelection(state,changed)).toThrow(/conflict/);
+      }
       expect(active.researchCandidates.map(r=>r.id)).toEqual(["album0","album3","album2"]);
       expect(active.backupResearch).toMatchObject({slot:2,outcome:"blocked_unpriced",label:"Example Ensemble — East Coast"});
       expect(read(context.checkpointPath).entries.map(e=>e.findId)).toEqual(["album0","album2"]);
