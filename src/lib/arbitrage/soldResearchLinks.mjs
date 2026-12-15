@@ -77,6 +77,14 @@ export function buildBaseResearchQuery(artist, title) {
     withoutLeadingArtist(decodeEntities(String(title ?? "")), normalizedArtist),
   );
   const withoutArtist = withoutLeadingArtist(normalizedTitle, normalizedArtist);
+  // Some albums open with the lead's name, but the artist credit appends
+  // guests. Only shorten the query when it already names that same lead.
+  // Keep the original artist and edition on the offer for matching.
+  const credit = normalizedArtist.match(/^(.+?)\s+with\s+.+$/i);
+  if (credit && credit[1].includes(" ") && normalizedTitle === withoutArtist) {
+    const remainder = withoutLeadingArtist(normalizedTitle, credit[1]);
+    if (remainder && remainder !== normalizedTitle) return truncateQuery(normalizedTitle);
+  }
   // With no artist, dropping the soundtrack qualifier can leave one common
   // word shared by thousands of unrelated releases. Keep the title context.
   if (!normalizedArtist && /^\S+$/.test(normalizedTitle) &&

@@ -9,6 +9,13 @@ import {
 } from "../lib/arbitrage/soldResearchLinks.mjs";
 
 describe("arbitrage research normalization", () => {
+  it("keeps a lead already named in the title without repeating a full guest credit", () => {
+    const artist = "Sample Singer With Guest One And Guest Two";
+    const query = (title: string) => buildSoldResearchQueryVariants({ artist, title })[0].query;
+    expect(query("Sample Singer On Tour: Live Show Exclusive LP")).toBe("Sample Singer On Tour Live Show");
+    expect(query("Sample Singers On Tour")).toBe(artist + " Sample Singers On Tour");
+    expect(query("On Tour")).toBe(artist + " On Tour");
+  });
   it("omits a series imprint and keeps a single-word soundtrack identifiable", () => {
     const query = (artist: string, title: string) => buildSoldResearchQueryVariants({artist,title})[0].query;
     expect(query("Sample Artist", "Ocean Air (Pacific Jazz) LP (Tone Poet Vinyl Series)")).toBe("Sample Artist Ocean Air");
