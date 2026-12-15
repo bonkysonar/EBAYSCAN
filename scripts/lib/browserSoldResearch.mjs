@@ -1,5 +1,5 @@
 import { buildProductResearchPlan } from "./productResearchCuration.mjs";
-import { assessSoldCapture, researchQueryKey as queryKey } from "./soldCaptureQuality.mjs";
+import { assessSoldCapture, captureRevisions, currentDailyCapture, researchQueryKey as queryKey } from "./soldCaptureQuality.mjs";
 
 
 export function importBrowserSoldResearch(payload, captures, previous = {}, now = new Date()) {
@@ -9,8 +9,26 @@ export function importBrowserSoldResearch(payload, captures, previous = {}, now 
   const plan = buildProductResearchPlan(pool);
   const entries = new Map((previous.entries ?? []).map((entry) => [entry.findId,entry]));
   const accepted = [], rejected = [];
-  for (const page of [...(captures.pages ?? [])].sort((a,b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt))) {
+  const wanted = new Set(plan.flatMap(entry => entry.variants.map(v => queryKey(v.query))));
+  const relevant = [];
+  for (const page of captures.pages ?? []) {
+    if (wanted.has(queryKey(page.query))) relevant.push(page);
+    else rejected.push({query:page.query,reason:"no_exact_artist_album_in_current_draft"});
+  }
+  const previousRuns = [...entries.values()].flatMap(entry => entry.runs ?? []);
+  const revisions = captureRevisions([...previousRuns, ...(captures.captureMethod === "visible_browser" ? relevant : [])], now);
+  // Fence a conflicting checkpoint too. Keep expired evidence on disk for
+  // diagnosis but never import it as a new observation.
+  for (const [id, entry] of entries) {
+    const runs = (entry.runs ?? []).filter(run => !revisions.some(page => page.captureConflict &&
+      page.url === run.url && page.capturedAt === run.capturedAt));
+    entries.set(id, { ...entry, runs });
+  }
+  for (const page of revisions.filter(page => !previousRuns.includes(page)).sort((a,b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt))) {
     const assessment = assessSoldCapture(page, now);
+    if (payload.researchFirstWindowDays === 365 && !currentDailyCapture(page, now)) {
+      rejected.push({query:page.query,reason:"daily_evidence_expired"}); continue;
+    }
     if (captures.captureMethod !== "visible_browser" || !assessment.importable) {
       rejected.push({query:page.query,reason:"unverified_or_incomplete_capture",reasonCodes:assessment.reasonCodes,repairs:assessment.repairs}); continue;
     }

@@ -4,6 +4,7 @@ import { observedSoldRowIdentities } from "./observedSoldRowIdentity.mjs";
 
 export const researchQueryKey = (value) => String(value ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
 export const CAPTURE_REPAIRS = {
+  capture_conflict: "Recapture the conflicting table with a new observation time.",
   capture_failed: "Retry the search and save the displayed result or explicit no-results state.",
   capture_stale: "Refresh this search; the saved capture is more than seven days old.",
   capture_time_invalid: "Save the actual capture timestamp.",
@@ -25,6 +26,7 @@ export function assessSoldCapture(page = {}, now = new Date()) {
   const captured = Date.parse(page.capturedAt), age = Number(now) - captured;
   if (!Number.isFinite(captured) || age < -300000) add("capture_time_invalid");
   else if (age > 7 * 86400000) add("capture_stale");
+  if (page.captureConflict) add("capture_conflict");
   if (page.error || page.failureReason || ["failed", "blocked", "unavailable"].includes(page.status)) add("capture_failed");
   let url;
   try {
@@ -58,10 +60,36 @@ export function assessSoldCapture(page = {}, now = new Date()) {
   };
 }
 
+export function currentDailyCapture(page, now) {
+  const age = Number(now) - Date.parse(page.capturedAt);
+  return age >= -300000 && age < 6 * 3600000;
+}
+
+// Revisions can share a timestamp after a metadata correction or page resume.
+// A disagreement between two equally verified tables requires a fresh observation.
+export function captureRevisions(pages, now) {
+  const chosen = new Map();
+  for (const page of pages) {
+    const key = JSON.stringify([researchQueryKey(page.query), page.url, page.capturedAt]);
+    const old = chosen.get(key);
+    if (!old) { chosen.set(key, page); continue; }
+    if (old.captureConflict || page.captureConflict) {
+      chosen.set(key, { ...old, captureConflict: true });
+      continue;
+    }
+    const rank = quality => quality.windowVerified ? 3 : quality.searchComplete ? 2 : quality.importable ? 1 : 0;
+    const a = rank(assessSoldCapture(old, now)), b = rank(assessSoldCapture(page, now));
+    if (a === b && a >= 2 && JSON.stringify(old.rows) !== JSON.stringify(page.rows))
+      chosen.set(key, { ...old, captureConflict: true });
+    else if (b > a || (a === b && (page.rows?.length ?? 0) > (old.rows?.length ?? 0))) chosen.set(key, page);
+  }
+  return [...chosen.values()];
+}
+
 /** A failed attempt must not erase a still-usable capture of the same search. */
 export function mergeSoldCaptures(previous = [], incoming = [], now = new Date()) {
   const pages = new Map();
-  for (const page of [...previous, ...incoming]) {
+  for (const page of captureRevisions([...previous, ...incoming], now)) {
     const quality = assessSoldCapture(page, now);
     const collectionState = quality.searchComplete ? "collected" : "unfinished";
     const key = `${researchQueryKey(page.query)}:${page.url}:${collectionState}`;

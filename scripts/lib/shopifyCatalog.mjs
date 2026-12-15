@@ -136,7 +136,7 @@ export function normalizeShopifyProducts({
     // remain eligible.
     if (shopifyHandleTitleMismatch(product.handle, product.title)) continue;
     const pricedVariants = (product.variants ?? [])
-      .filter((variant) => variant.available !== false)
+      .filter((variant) => variant.available !== false && variant.requires_shipping !== false)
       .map((variant) => ({
         ...variant,
         numericPrice: finiteNumber(variant.price),

@@ -1,5 +1,10 @@
+import { suppressedOffers } from "./lib/dailyRecovery.mjs";
+import { candidateIdentity } from "./lib/researchExclusions.mjs";
 import { applyRetailLearning } from "./lib/retailLearning.mjs";
 import { latestRetailScan } from "./lib/latestRetailScan.mjs";
+import { catalogRechecks, huntSources, recentHuntSelections } from "./lib/retailHuntHistory.mjs";
+import { checkCompetition } from "./lib/huntCompetition.mjs";
+import { retailHuntReport } from "./lib/retailHuntReport.mjs";
 import { recentUnpriceableOffers, unchangedUnpriceableOffer } from "./lib/researchExclusions.mjs";
 import { beginResearchWrite } from "./lib/retailResearchSession.mjs";
 import { publicationRequest } from "./lib/retailPublicationClient.mjs";
@@ -15,8 +20,9 @@ import {
   applyCampaignOffers,
   campaignBasketScenario,
 } from "./lib/campaignOffers.mjs";
-import { shopifyIdentity, retailEligibility } from "./lib/retailIdentity.mjs";
-import { readShopifyAjaxCatalog } from "./lib/shopifyAjaxCatalog.mjs";
+import { deepDiscountCredit, shopifyIdentity, retailEligibility } from "./lib/retailIdentity.mjs";
+import { shopifyScanPlan, readShopifyFirstPass } from "./lib/shopifyScanPlan.mjs";
+import { failedSourceIds, observedProductSources } from "./lib/sourceRecovery.mjs";
 import { prefetchShopifyCatalog } from "./lib/shopifyFeedPreflight.mjs";
 import { assessBrowserRetailObservations, browserObservationUrl, browserObservationPage, browserSourceDiagnostics, browserProductCandidates, preferObservedSkuCandidates } from "./lib/browserRetailObservations.mjs";
 import { reviewedRetailOffers } from "./lib/reviewedRetailOffers.mjs";
@@ -44,7 +50,10 @@ import {
   selectResearchCandidates,
 } from "./lib/candidatePipeline.mjs";
 import { createPoliteFetcher } from "./lib/politeHttp.mjs";
+import { purchaseHuntLanes, historyAlbums, watchAlbums, withCompetingStock } from "./lib/marketplaceHunt.mjs";
+import { fastResearchSignal, prepareFastHuntFind } from "./lib/fastResearch.mjs";
 import {
+  DEFAULT_EBAY_PURCHASE_LANES,
   discoverEbayPurchases,
   ebayPurchaseOfferVerification,
   getEbayApplicationToken,
@@ -98,6 +107,7 @@ import { discoverMagentoGroupedProducts, parseMagentoGroupedVinyl } from "./lib/
 import { discoverBarsukProductUrls, readBuyButtonVinylProduct } from "./lib/shopifyBuyButtonCatalog.mjs";
 import { discoverThrillJockeyProducts, parseThrillJockeyVinyl } from "./lib/thrillJockeyCatalog.mjs";
 import { discoverTopshelfProducts, parseTopshelfVinyl } from "./lib/topshelfCatalog.mjs";
+import { discoverStonesThrowProducts, parseStonesThrowVinyl } from "./lib/stonesThrowCatalog.mjs";
 import { discoverHonestJonsProducts, parseHonestJonsVinyl, discoverResidentProducts, parseResidentVinyl, discoverZavviProducts, parseZavviVinyl, discoverPlasticHeadProducts, parsePlasticHeadVinyl } from "./lib/ukFormatCatalog.mjs";
 import { discoverDominoProducts, parseDominoVinyl } from "./lib/dominoCatalog.mjs";
 import { formatRetailAdapter } from "./lib/formatRetailAdapters.mjs";
@@ -114,7 +124,7 @@ import {
 beginResearchWrite();
 const WORKSPACE = process.cwd();
 const DEFAULT_OUTPUT_DIR = join(WORKSPACE, "exports", "arbitrage-finds");
-const SOLD_INDEX_PATH = join(
+const DEFAULT_SOLD_INDEX_PATH = join(
   WORKSPACE,
   "exports",
   "sold-history",
@@ -154,7 +164,7 @@ const DEFAULT_WALMART_MAX_PAGES = 10;
 const DEFAULT_WALMART_AVAILABILITY_DETAIL_LIMIT = 40;
 const DEFAULT_EBAY_PURCHASE_MAX_CANDIDATES = 5_000;
 const DEFAULT_EBAY_PURCHASE_MAX_DETAIL_REQUESTS = 150;
-const DEFAULT_EBAY_PURCHASE_MAX_LANES = 9;
+const DEFAULT_EBAY_PURCHASE_MAX_LANES = 10;
 const DEFAULT_EBAY_PURCHASE_MAX_PAGES_PER_LANE = 4;
 const DEFAULT_EBAY_PURCHASE_PAGE_SIZE = 100;
 const DEFAULT_ACTIVE_ENRICHMENT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -169,6 +179,28 @@ const args = new Map(
     return [key, value];
   }),
 );
+const profitHunt = args.has("profitHunt");
+const recoverSources = args.has("recoverFrom");
+if (args.has("emptyOnly") && !recoverSources) throw new Error("--emptyOnly requires --recoverFrom");
+const defaultHunt = profitHunt && !recoverSources && !args.has("sources") && !args.has("source");
+if (recoverSources) {
+  if (!profitHunt || args.has("sources") || args.has("source"))
+    throw new Error("Use --recoverFrom with arbitrage:hunt instead of a source list");
+  const drafts = args.get("recoverFrom").split(",").map(file => JSON.parse(readFileSync(resolve(file.trim()), "utf8")));
+  args.set("sources", failedSourceIds(drafts, { emptyOnly: args.has("emptyOnly") }).join(","));
+  args.set("skipActiveEnrichment", "true");
+  if (!args.has("outputDir")) args.set("outputDir", "exports/source-repair");
+}
+const SOLD_INDEX_PATH = process.env.RETAIL_SOLD_INDEX_PATH
+  ? resolve(process.env.RETAIL_SOLD_INDEX_PATH)
+  : DEFAULT_SOLD_INDEX_PATH;
+if (profitHunt) {
+  if (args.has("mode") && args.get("mode") !== "sale-radar") throw new Error("Profit hunt uses bounded sale-radar discovery");
+  for (const key of ["skipUpload", "skipEbaySync"]) args.set(key, "true");
+  if (defaultHunt) args.set("sources", huntSources(new Date().toISOString()).join(","));
+  if (!args.has("outputDir")) args.set("outputDir", "exports/profit-hunt");
+  if (!args.has("maxResearchPoolSize")) args.set("maxResearchPoolSize", "3");
+}
 const scanMode = args.get("mode") ?? "sale-radar";
 const OUTPUT_DIR = args.get("outputDir")
   ? resolve(WORKSPACE, args.get("outputDir"))
@@ -322,25 +354,45 @@ if (requestedSourceIds.size && sources.length !== requestedSourceIds.size) {
     `Unknown source id${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}`,
   );
 }
-const sourceMetadataById = new Map(
-  sources.map((source) => [source.id, source]),
-);
 const soldHistorySync = runSoldHistorySyncIfConfigured();
-const soldIndex = existsSync(SOLD_INDEX_PATH)
-  ? JSON.parse(readFileSync(SOLD_INDEX_PATH, "utf8"))
-  : null;
+function optionalHistory(file) {
+  if (!existsSync(file)) return null;
+  try { return JSON.parse(readFileSync(file, "utf8")); }
+  catch {
+    if (!args.has("dailySchedule")) throw Error("Invalid sales history index");
+    soldHistorySync.status = "invalid_index";
+    return null;
+  }
+}
+const soldIndex = optionalHistory(SOLD_INDEX_PATH);
 const capturedAt = new Date().toISOString();
 const albumDemandIndex = createAlbumDemandIndex(soldIndex ?? {}, { now: capturedAt });
+const repeatAlbums = profitHunt ? historyAlbums(soldIndex, capturedAt) : [];
+const rechecks = profitHunt && args.has("huntCatalog")
+  ? catalogRechecks(JSON.parse(readFileSync(resolve(args.get("huntCatalog")), "utf8")), sources, albumDemandIndex, capturedAt)
+  : new Map();
+const previouslySelected = profitHunt ? recentHuntSelections(OUTPUT_DIR, capturedAt) : null;
 const marketplaceResearchPath = resolve("exports/arbitrage-finds/browser-product-research.json");
 const marketplaceCaptures = existsSync(marketplaceResearchPath) ? JSON.parse(readFileSync(marketplaceResearchPath, "utf8")) : {};
 const capturedSoldIndex = createCapturedSoldIndex(marketplaceCaptures, capturedAt);
 const marketplaceAlbumDemandIndex = createMarketplaceAlbumDemandIndex(marketplaceCaptures, capturedAt);
-const browserObservationAssessment = args.get("browserObservations")
-  ? assessBrowserRetailObservations(JSON.parse(readFileSync(resolve(args.get("browserObservations")), "utf8")), sourceCatalog, capturedAt)
+const inboxPath = join(DEFAULT_OUTPUT_DIR, "browser-source-observations.json");
+const observationFile = args.get("browserObservations") ?? (profitHunt && existsSync(inboxPath) ? inboxPath : null);
+const browserObservationAssessment = observationFile
+  ? assessBrowserRetailObservations(JSON.parse(readFileSync(resolve(observationFile), "utf8")), sourceCatalog, capturedAt)
   : { pages: [], diagnostics: [], summary: { total: 0, accepted: 0, expired: 0, rejected: 0 } };
 // Exact retailer checks for a discovery lead verify that selected offer during
 // curation. They cannot stand in for a publisher catalog or seed a broad scan.
 const browserObservations = browserObservationAssessment.pages.filter(page => !page.retailerOfferEvidence);
+const freshProductSources = observedProductSources(browserObservations);
+const observedIds = recoverSources ? freshProductSources : new Set(
+  [...freshProductSources].filter(id => profitHunt && ["def-jam", "rough-trade", "target"].includes(id)),
+);
+if (defaultHunt) {
+  sources.push(...sourceCatalog.filter(source => observedIds.has(source.id) && !requestedSourceIds.has(source.id)));
+  for (const source of sources) requestedSourceIds.add(source.id);
+}
+const sourceMetadataById = new Map(sources.map(source => [source.id, source]));
 if (browserObservationAssessment.diagnostics.length)
   console.log("Browser observation intake: " + JSON.stringify(browserObservationAssessment.summary));
 const browserPagesByUrl = new Map(browserObservations.map((page) => [browserObservationUrl(page.url), page]));
@@ -351,39 +403,46 @@ const sourceReports = [];
 const allCandidates = [];
 const allSaleEvents = [];
 const inaccessibleRetailHosts = new Set();
+const scanTargets = sources.map(source => {
+  const previous = previousScanState.preferredUrls.get(source.id);
+  return {
+    ...source,
+    priorSaleUrls: [...new Set([...(webDiscovery.sourceUrls[source.id] ?? []),
+      ...priorSaleRecheckUrlsForSource(previousScanState.saleCampaignLedger, source)])],
+    url: compatiblePreferredSourceUrl(source.url, previous) ? previous : source.url,
+  };
+});
+const shopifyPlan = shopifyScanPlan(scanTargets, {
+  browserOnly: args.has("browserOnly"), observedIds, reviewedOffers, comprehensive: scanMode === "comprehensive", recovery: recoverSources,
+});
 const scheduledFetch = createPoliteFetcher({
-  baseRetryDelayMs: fetchRetryDelayMs,
+  baseRetryDelayMs: fetchRetryDelayMs + (args.has("dailySchedule") ? Math.random() * 400 : 0),
   maxConcurrency: sourceConcurrency,
   maxRetries: fetchRetries,
   minHostDelayMs: hostDelayMs,
+  pacedHosts: shopifyPlan.hosts,
+  minStartIntervalMs: 850,
   requestTimeoutMs: fetchTimeoutMs,
   // Access challenges are frequently delivered as 429 HTML by retailer hosts.
   // Defer that host to a normal browser observation instead of repeating it.
   retryStatuses: new Set([408, 425, 500, 502, 503, 504]),
 });
+const initialShopifyReads = await readShopifyFirstPass(shopifyPlan, fetchPage, source => [
+  ...browserObservations.filter(page => page.sourceId === source.id).flatMap(page => [
+    page.url, ...(page.links ?? []).map(link => typeof link === "string" ? link : link.url ?? link.href),
+    ...(page.catalogProducts ?? []).map(product => product.url),
+  ]),
+  ...(rechecks.get(source.id) ?? []),
+]);
 
 const sourceScanResults = await mapWithConcurrency(
   sources,
   sourceConcurrency,
-  async (source) => {
-    const startedAt = Date.now();
+  async (source, index) => {
+    const startedAt = Date.now() - (initialShopifyReads.get(source.id)?.elapsedMs ?? 0);
     const catalogUrl = source.url;
-    const storedPreferredUrl =
-      previousScanState.preferredUrls.get(source.id) ?? null;
-    const preferredUrl = compatiblePreferredSourceUrl(
-      catalogUrl,
-      storedPreferredUrl,
-    )
-      ? storedPreferredUrl
-      : catalogUrl;
-    const scanTarget = {
-      ...source,
-      priorSaleUrls: [...new Set([...(webDiscovery.sourceUrls[source.id] ?? []), ...priorSaleRecheckUrlsForSource(
-        previousScanState.saleCampaignLedger,
-        source,
-      )])],
-      url: preferredUrl,
-    };
+    const scanTarget = scanTargets[index];
+    const preferredUrl = scanTarget.url;
     try {
       const scanResult = await scanSource(scanTarget);
       const candidates = scanResult.candidates ?? [];
@@ -454,6 +513,7 @@ const sourceScanResults = await mapWithConcurrency(
         error: error instanceof Error ? error.message : String(error),
         id: source.id,
         name: source.name,
+        ...(error?.pendingProductUrls?.length ? { pendingProductUrls: error.pendingProductUrls } : {}),
         pageErrors: pageReports.filter((page) => page.status === "error"),
         saleEventCount: 0,
         status: "error",
@@ -502,7 +562,7 @@ const enrichedProducts = applyRetailLearning(
   saleAdjustedCandidates.map((candidate) => {
     const enriched = capturedSoldIndex.enrich(enrichCandidate(candidate, soldIndex));
     return {
-      ...enriched,
+      ...(profitHunt ? prepareFastHuntFind(enriched, repeatAlbums) : enriched),
       requiresRetailVerification: true,
       learningEvidenceRevision: JSON.stringify([
         enriched.soldEvidence?.latestSaleDate,
@@ -513,29 +573,51 @@ const enrichedProducts = applyRetailLearning(
   }),
   await readScannerFeedback(),
 ).filter((find) => find.purchasePrice > 0 && !find.learningSuppressed);
+const blockedOffers = args.has("dailySchedule")
+  ? suppressedOffers(join(WORKSPACE, "exports", "daily-retail-control"), Date.parse(capturedAt)) : new Set();
+const researchOptions = {
+  limit: researchPoolProductLimit,
+  demandFirst: profitHunt,
+  dailySchedule: args.has("dailySchedule"),
+  freshDealShare: profitHunt ? 0 : 1 / 3,
+  prioritizeRetailSales: true,
+  profitHunt,
+  previouslySelected,
+  recentlyBlocked: find => blockedOffers.has(candidateIdentity(find)) || unchangedUnpriceableOffer(find, previousScanState.recentUnpriceable),
+  uniqueAlbums: true,
+  now: capturedAt,
+};
+const signal = find => profitHunt ? fastResearchSignal(find, capturedAt) ||
+  (args.has("dailySchedule") && isHighSignalProductFind(find)) : isHighSignalProductFind(find);
+const eligible = scanMode === "comprehensive" ? [] : enrichedProducts.filter(signal);
+let competition;
+if (profitHunt && !skipActiveEnrichment && researchPoolProductLimit > 0 && maxActiveQueries > 0) {
+  const shortlist = selectResearchCandidates(eligible, {
+    ...researchOptions, limit: Math.min(15, researchPoolProductLimit * 5,
+      args.has("maxActiveQueries") ? maxActiveQueries : Infinity),
+  });
+  competition = await checkCompetition(shortlist.selected);
+  for (const row of eligible) {
+    if (competition.newlyResearchable.has(row.id)) row.reopenedForFastTurnResearch = true;
+  }
+  // Keep the actual offer checked. A more expensive copy of a screened-out
+  // album must not slip back in from the full set of search results.
+  researchOptions.competitionBatch = new Set(shortlist.selected.map(find => find.id));
+  researchOptions.belowTarget = find => competition.statuses.get(find.id) === "undercut";
+}
 const researchSelection =
   scanMode === "comprehensive"
     ? rankAndSelectCandidatesWithDiagnostics(enrichedProducts, {
         limit: Number.POSITIVE_INFINITY,
       })
-    : selectResearchCandidates(
-        enrichedProducts.filter(isHighSignalProductFind),
-        {
-          limit: researchPoolProductLimit,
-          freshDealShare: 1 / 3,
-          prioritizeRetailSales: true,
-          recentlyBlocked: find => unchangedUnpriceableOffer(find, previousScanState.recentUnpriceable),
-          uniqueAlbums: true,
-          now: capturedAt,
-        },
-      );
+    : selectResearchCandidates(eligible, researchOptions);
 const researchProductFinds = researchSelection.selected;
 for (const report of sourceReports) {
   for (const outcome of report.adapterStats?.dealOutcomes ?? []) {
     if (!outcome.candidateId) continue;
     const find = enrichedProducts.find(row => row.id === outcome.candidateId);
     outcome.researchStatus = researchProductFinds.some(row => row.id === outcome.candidateId)
-      ? "queued" : !find ? "learning_suppressed" : !isHighSignalProductFind(find)
+      ? "queued" : !find ? "learning_suppressed" : !signal(find)
         ? "below_discovery_threshold" : "deferred_research_budget";
   }
 }
@@ -576,6 +658,12 @@ const scored = [...saleEventFinds, ...researchProductFinds].sort(
 );
 
 let payload = {
+  ...(profitHunt ? {
+    ...(args.has("dailySchedule") ? { shadowReserves: selectResearchCandidates(eligible,
+      { ...researchOptions, limit: 6 }).selected.filter(row => !researchProductFinds.some(primary => primary.id === row.id))
+        .slice(0, 3).map(row => row.id) } : {}),
+    profitHunt: { competition: competition?.summary ?? { status: "skipped" } },
+  } : {}),
   browserObservationIntake: { summary: browserObservationAssessment.summary, diagnostics: browserObservationAssessment.diagnostics },
   discoveryCandidates: enrichedProducts,
   researchCohort: {
@@ -593,6 +681,7 @@ let payload = {
   createdAt: capturedAt,
   finds: scored,
   phase: "scan",
+  researchFirstWindowDays: 365,
   publicationStatus: "draft",
   researchPool: {
     maxActiveQueries,
@@ -633,7 +722,9 @@ const outputPath = join(
   `retail-arbitrage-${timestampForFile(capturedAt)}.json`,
 );
 writeFileSync(outputPath, JSON.stringify(payload, null, 2));
-const activeEnrichment = runActiveEnrichmentIfConfigured(outputPath);
+const activeEnrichment = profitHunt
+  ? { status: "skipped", reason: "Research only. Competition screening does not verify supply." }
+  : runActiveEnrichmentIfConfigured(outputPath);
 if (activeEnrichment.status === "enriched") {
   payload = JSON.parse(readFileSync(outputPath, "utf8"));
 }
@@ -691,6 +782,13 @@ payload.summary = {
 };
 payload.evaluatedAt = evaluatedAt;
 writeFileSync(outputPath, JSON.stringify(payload, null, 2));
+const worksheet = profitHunt ? join(OUTPUT_DIR, "research-" + timestampForFile(capturedAt) + ".html") : null;
+if (worksheet) {
+  writeFileSync(worksheet, retailHuntReport({
+    createdAt: capturedAt, offers: researchProductFinds, sourceReports: finalSourceReports,
+    competition: payload.profitHunt.competition,
+  }));
+}
 const uploadResult = {
   reason: skipUpload
     ? "Disabled by --skipUpload or --upload=false."
@@ -699,6 +797,18 @@ const uploadResult = {
 };
 
 const summary = {
+  ...(profitHunt ? {
+    worksheet,
+    competition: payload.profitHunt.competition,
+    shortlist: researchProductFinds.map(row => ({
+      source: row.sourceId, researchPriority: row.researchPriority,
+      reopenedForFastTurnResearch: row.reopenedForFastTurnResearch === true,
+      ...(row.sourceId === "ebay-purchase" ? {} : { screen: row.researchScreen }),
+      competition: competition?.statuses.get(row.id) ?? "unchecked",
+      ...(row.sourceId !== "ebay-purchase" ? { artist: row.artist, album: row.title,
+        sticker: row.purchasePrice, url: row.sourceUrl } : {}),
+    })),
+  } : {}),
   ...summarize(payload.finds, finalSourceReports, finalSelection.diagnostics),
   researchPoolProductFindCount: researchProductFinds.length,
 };
@@ -837,7 +947,7 @@ async function scanSource(source) {
   const adapter = sourceAdapterFor(source);
   const observed = browserObservations.filter((page) => page.sourceId === source.id);
   let result;
-  if (args.has("browserOnly") || source.browserObservationOnly) {
+  if (args.has("browserOnly") || source.browserObservationOnly || observedIds.has(source.id)) {
     if (!observed.length) throw new Error(`No fresh browser observations for ${source.id}`);
     const observedReports = observed.map((page) => ({purpose:"browser-observation",requestedUrl:page.url,resolvedUrl:page.url,role:page.catalogProducts?.length || page.productEvidence ? "catalog" : "sale",status:page.outcome === "available" ? "available" : "confirmed_removed",observationMethod:"visible_browser",observedAt:page.capturedAt,catalogCoverage:"bounded_visible_page"}));
     result = genericRetailerResult(source,{pages:observed.filter((page)=>page.outcome === "available").map((page)=>({...browserObservationPage(page),scanPurpose:"browser-observation",scanRootPurpose:"configured"})),pageReports:observedReports});
@@ -962,6 +1072,7 @@ async function scanEbayPurchaseSource(source) {
   }
 
   const discovery = await discoverEbayPurchases({
+    ...(profitHunt ? { lanes: purchaseHuntLanes(DEFAULT_EBAY_PURCHASE_LANES.slice(0, 3), [...watchAlbums, ...repeatAlbums]) } : {}),
     deliveryPostalCode: process.env.EBAY_DELIVERY_POSTAL_CODE,
     endpointRoot,
     fetchImpl: fetch,
@@ -975,7 +1086,7 @@ async function scanEbayPurchaseSource(source) {
     token: tokenResult.token,
   });
   const genericAssessmentRejectedByReason = {};
-  const candidates = discovery.candidates.flatMap((candidate) => {
+  const candidates = withCompetingStock(discovery.candidates).flatMap((candidate) => {
     const assessment = assessRecordCandidate({
       context: "official eBay Browse API new fixed-price vinyl listing",
       source,
@@ -994,7 +1105,7 @@ async function scanEbayPurchaseSource(source) {
         ...candidate,
         candidateQualityReasons: [
           "official_ebay_browse_api",
-          "exact_ebay_vinyl_category_176985",
+          candidate.crossListedMusic ? "category_conflict_vinyl_fields" : "exact_ebay_vinyl_category_176985",
           "new_fixed_price_listing",
           ...assessment.reasons,
         ],
@@ -1204,7 +1315,13 @@ async function scanFieldstackPageScan(source, pageScan) {
 }
 
 async function scanGenericRetailerSource(source) {
-  const pageScan = await fetchSourcePages(source);
+  if (source.id === "stones-throw") {
+    const pages = await fetchSourcePages(source, { followPagination: false, linkedSalesOnly: true });
+    const result = await scanFormatSpecificSource(source, pages, discoverStonesThrowProducts, parseStonesThrowVinyl);
+    return { ...result, sourceStatus: "partial", reportFields: { scanComplete: false, coverageStopReason: "bounded_store_links" } };
+  }
+  const domino = ["domino-us", "domino-mart"].includes(source.id);
+  const pageScan = await fetchSourcePages(source, { linkedSalesOnly: profitHunt && (domino || source.id === "target") });
   // This store advertises the lowest CD/digital price even on its vinyl category.
   // Its public grouped-product table is the available format-specific interface.
   if (source.id === "yep-roc") return scanMagentoGroupedSource(source, pageScan);
@@ -1215,7 +1332,10 @@ async function scanGenericRetailerSource(source) {
   if (source.id === "resident-music") return scanFormatSpecificSource(source, pageScan, discoverResidentProducts, parseResidentVinyl);
   if (source.id === "zavvi") return scanFormatSpecificSource(source, pageScan, discoverZavviProducts, parseZavviVinyl);
   if (source.id === "plastic-head-megastore") return scanFormatSpecificSource(source, pageScan, discoverPlasticHeadProducts, parsePlasticHeadVinyl);
-  if (["domino-us", "domino-mart"].includes(source.id)) return scanFormatSpecificSource(source, pageScan, discoverDominoProducts, parseDominoVinyl);
+  if (domino) {
+    const result = await scanFormatSpecificSource(source, pageScan, discoverDominoProducts, parseDominoVinyl);
+    return { ...result, sourceStatus: "partial", reportFields: { scanComplete: false, coverageStopReason: "bounded_store_links" } };
+  }
   const configuredPage = pageScan.pages.find(
     (page) =>
       page.scanRootPurpose === "configured" &&
@@ -1955,16 +2075,20 @@ function incrementCount(counts, key) {
 }
 
 async function scanShopifySource(source) {
-  const seedUrls = browserObservations.filter(page => page.sourceId === source.id).flatMap(page => [page.url, ...(page.links ?? []).map(link => typeof link === "string" ? link : link.url ?? link.href), ...(page.catalogProducts ?? []).map(product => product.url)]);
-  const ajax = await readShopifyAjaxCatalog(source, fetchPage, { seedUrls });
-
-  const prefetched = await prefetchShopifyCatalog(source, fetchPage, {
+  const { ajax, read, error } = initialShopifyReads.get(source.id);
+  initialShopifyReads.delete(source.id);
+  if (error) throw error;
+  const recheckUrls = rechecks.get(source.id) ?? [];
+  const useFeeds = !profitHunt && !ajax.stopped;
+  const prefetched = !useFeeds ? null : await prefetchShopifyCatalog(source, fetchPage, {
     collectionLimit: shopifyCollectionLanes, maxPages: shopifyMaxPages,
     rootMaxPages: shopifyRootMaxPages, includeRootCatalog: includeShopifyRootCatalog,
   });
   const pageScan = await fetchSourcePages(source, {
     allowEmpty: true,
     followPagination: false,
+    read,
+    linkedSalesOnly: profitHunt,
   });
   pageScan.pageReports.unshift(...ajax.pageReports);
   const origin = pageScan.pages.length
@@ -2004,6 +2128,7 @@ async function scanShopifySource(source) {
       : []),
   ].filter(Boolean);
 
+  const artistCredits = new Map();
   function addNormalizedItems(normalized) {
     for (const item of normalized) {
       const identity = shopifyIdentity(
@@ -2014,9 +2139,11 @@ async function scanShopifySource(source) {
         },
         source,
       );
-      const artist = identity.artist;
+      const credit = artistCredits.get(item.product);
+      const artist = credit ?? identity.artist;
       const candidate = {
         ...identity,
+        ...(credit ? { identitySource: "retailer_artist_field", identityStatus: "resolved" } : {}),
         available: true,
         artist,
         availableVariantCount: item.availableVariantCount,
@@ -2086,10 +2213,28 @@ async function scanShopifySource(source) {
     }
   }
   const ajaxNormalized = normalizeShopifyProducts({ assessment: assessRecordCandidate, source, origin, products: ajax.products, currency: ajax.currency });
+  if (source.id === "deep-discount" && !ajax.stopped) {
+    // Only read credits for already priced, physical products. Group variants
+    // and keep the request on the same public product route as the Ajax check.
+    const products = [...new Set(ajaxNormalized.map(item => item.product))].slice(0, 6);
+    for (const product of products) {
+      const url = new URL("/products/" + encodeURIComponent(product.handle), source.url).href;
+      try {
+        const page = await fetchPage(url);
+        if (page.url !== url) throw new Error("Artist page redirected away from this product");
+        const credit = deepDiscountCredit(page.html, product);
+        if (credit) artistCredits.set(product, credit);
+        pageScan.pageReports.push(availablePageReport("retailer-artist-credit", url, page.url, "metadata"));
+      } catch (error) {
+        pageScan.pageReports.push(failedPageReport("retailer-artist-credit", url, error, "metadata"));
+        if (error.failureKind === "blocked") break;
+      }
+    }
+  }
   shopifyProductCount += ajax.products.length;
   shopifyRecordProductCount += ajaxNormalized.length;
   addNormalizedItems(ajaxNormalized);
-  for (const firstDescriptor of firstPageDescriptors) {
+  for (const firstDescriptor of useFeeds ? firstPageDescriptors : []) {
     const pageLimit = firstDescriptor.collectionContext
       ? shopifyMaxPages
       : shopifyRootMaxPages;
@@ -2137,12 +2282,15 @@ async function scanShopifySource(source) {
     }
   }
 
-  if (byUrl.size === 0) {
+  // A collection's "from" price can be a download or CD. Don't reintroduce
+  // rejected variants from the same catalog after checking structured SKUs.
+  if (byUrl.size === 0 && shopifyProductCount === 0) {
     if (pageScan.pages.length === 0) {
       const error = new Error(
         sourceFailureMessage(source, pageScan.pageReports),
       );
       error.pageReports = pageScan.pageReports;
+      error.pendingProductUrls = ajax.pendingProductUrls;
       throw error;
     }
     const fallback = genericRetailerResult(source, pageScan);
@@ -2150,6 +2298,7 @@ async function scanShopifySource(source) {
       adapterStats: {
         ...fallback.adapterStats,
         adapter: "shopify-generic-fallback",
+        pendingProductUrls: ajax.pendingProductUrls,
         adapterFamily: "shopify-with-retailer-neutral-fallback",
         candidateCount: fallback.candidates.length,
         collectionCandidateCount: collectionLaneSelection.candidateCount,
@@ -2171,7 +2320,7 @@ async function scanShopifySource(source) {
           0,
           shopifyProductCount - shopifyRecordProductCount,
         ),
-        rootCatalogAttempted: shouldScanRootCatalog,
+        rootCatalogAttempted: useFeeds && shouldScanRootCatalog,
         rootFeedPageCount: shopifyRootFeedPageCount,
       },
       candidates: fallback.candidates,
@@ -2182,7 +2331,14 @@ async function scanShopifySource(source) {
 
   return {
     adapterStats: {
-      adapter: "shopify-ajax-and-products-json",
+      adapter: !useFeeds ? "shopify-ajax" : "shopify-ajax-and-products-json",
+      ajaxProductLimit: shopifyPlan.maxProducts,
+      pendingProductUrls: ajax.pendingProductUrls,
+      ...(profitHunt ? {
+        catalogRecheckSeeds: recheckUrls.length,
+        catalogRecheckProducts: ajax.products.filter(product =>
+          recheckUrls.includes(new URL("/products/" + product.handle, source.url).href)).length,
+      } : {}),
       ajaxDiscoveryScope: ajax.discoveryScope,
       ajaxProductCount: ajax.products.length,
       ajaxDiscoveredProductCount: ajax.discoveredProductCount,
@@ -2207,10 +2363,13 @@ async function scanShopifySource(source) {
         0,
         shopifyProductCount - shopifyRecordProductCount,
       ),
-      rootCatalogAttempted: shouldScanRootCatalog,
+      rootCatalogAttempted: useFeeds && shouldScanRootCatalog,
       rootFeedPageCount: shopifyRootFeedPageCount,
     },
     candidates: [...byUrl.values()],
+    ...(profitHunt ? { sourceStatus: "partial", reportFields: {
+      scanComplete: false, coverageStopReason: ajax.stopped ? "access_failure" : "bounded_shopify_ajax",
+    } } : {}),
     pageReports: pageScan.pageReports,
     saleEvents: dedupeSaleEvents(
       pageScan.pages.flatMap((page) =>
@@ -2231,8 +2390,9 @@ async function fetchSourcePages(source, options = {}) {
   }
 
   for (const target of sourceEntryTargetsWithPriorRechecks(source, {
-    maxHintUrls: salePathHintLimit(source),
+    maxHintUrls: options.linkedSalesOnly ? 0 : salePathHintLimit(source),
   })) {
+    if (target.purpose === "homepage" && options.linkedSalesOnly && pages.some(page => page.scanPurpose === "configured")) continue;
     await addPage(
       target.url,
       target.purpose,
@@ -2324,7 +2484,7 @@ async function fetchSourcePages(source, options = {}) {
     attempted.add(url);
 
     try {
-      const page = await fetchPage(url);
+      const page = await (options.read ?? fetchPage)(url);
       if (page.browserOutcome === "not_found" || isMissingRetailPage(page.html)) {
         pageReports.push({ purpose, requestedUrl: url, resolvedUrl: page.url, role,
           status: "confirmed_removed", failureKind: "not_found",
@@ -2480,7 +2640,7 @@ function annotateSourceYield(
     const enriched = enrichedBySource.get(report.id) ?? [];
     const selected = selectedBySource.get(report.id) ?? [];
     const highSignalCandidateCount = enriched.filter(
-      isHighSignalProductFind,
+      profitHunt ? find => fastResearchSignal(find, capturedAt) || (args.has("dailySchedule") && isHighSignalProductFind(find)) : isHighSignalProductFind,
     ).length;
     const ownHistoryMatchedCandidateCount = enriched.filter(
       (candidate) => Number(candidate.artistSoldUnits365Days) > 0,
@@ -2805,7 +2965,7 @@ async function scanReddit(source) {
 }
 
 async function scanSlickdealsFeeds(source) {
-  const discovery = await discoverSlickdealsFeeds({ fetchPage, now: capturedAt });
+  const discovery = await discoverSlickdealsFeeds({ fetchPage, now: capturedAt, retailerFeeds: true });
   const candidates = discovery.outcomes.flatMap(deal => {
     if (deal.status !== "discovery_lead") return [];
     const candidate = discoveryDealToCandidate(source, deal);
@@ -3726,6 +3886,8 @@ function enrichCandidate(candidate, index) {
   return {
     ...candidate,
     ...sourceMetadataForCandidate(sourceMetadata),
+    ...(candidate.sourceId === "rough-trade" && candidate.observedStorefrontCountry === "US" &&
+      sourceCurrency === "USD" ? { sourceCountry: "US" } : {}),
     activeListingCount: null,
     albumDemand: albumDemandIndex.match(candidate) ?? marketplaceAlbumDemandIndex.match(candidate),
     artistSoldUnits365Days: artistAggregate?.unitsSold365Days ?? null,
@@ -3851,7 +4013,7 @@ async function fetchPage(url, options = {}) {
   });
 
   if (!response.ok) {
-    if ([403, 429].includes(response.status)) inaccessibleRetailHosts.add(host);
+    if ([403, 412, 429].includes(response.status)) inaccessibleRetailHosts.add(host);
     const error = new Error(
       `HTTP ${response.status} ${response.statusText || "Error"} for ${url}`,
     );

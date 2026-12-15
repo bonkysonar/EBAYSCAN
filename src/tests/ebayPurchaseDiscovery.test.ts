@@ -17,6 +17,15 @@ const lane = {
 };
 
 describe("eBay purchase discovery", () => {
+  it("covers Bullseye's vinyl category even when titles omit the word vinyl", () => {
+    const seller = DEFAULT_EBAY_PURCHASE_LANES.find(lane => lane.seller === "bullseye_deals")!;
+    const url = buildEbayPurchaseSearchUrl(seller);
+    expect(url.searchParams.get("category_ids")).toBe("176985");
+    expect(url.searchParams.has("q")).toBe(false);
+    expect(url.searchParams.get("filter")).toContain("sellers:{bullseye_deals}");
+    expect(assessEbayPurchaseItem({ title: "Fixture LP", categories: [{ categoryId: "176985" }],
+      seller: { username: "other" } }, seller)).toMatchObject({ accepted: false, reason: "seller_mismatch" });
+  });
   it("prefers durable client credentials over a short-lived static token", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ access_token: "generated-test-token", expires_in: 7200 }));
@@ -118,7 +127,7 @@ describe("eBay purchase discovery", () => {
   });
 
   it("does not leave shipping-sized gaps between item-price bands", () => {
-    const firstBand = DEFAULT_EBAY_PURCHASE_LANES[0];
+    const firstBand = DEFAULT_EBAY_PURCHASE_LANES.find(row => row.id === "all-item-2-15")!;
     const assessed = assessEbayPurchaseItem(
       ebayItem({
         price: { currency: "USD", value: "14.00" },

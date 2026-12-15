@@ -4,7 +4,7 @@ import { consideration, selectDecisionList, decisionListDiagnostics, scannerFunn
 const now = Date.parse("2026-10-01T18:00:00Z");
 const offer = (profit, roi) => ({id:"fixture",artist:"Fixture Artist",title:"Fixture Album",recordFormat:"LP",
   capturedAt:new Date(now).toISOString(),decision:"REVIEW",sourceCurrency:"USD",expectedNetProfit:profit,roiRatio:roi,
-  soldUnits90Days:6,gates:{evidenceFreshness:true,activeEvidence:true,soldEvidence:true,purchaseOffer:true,demand:true,supply:true,matchConfidence:true}});
+  soldUnits90Days:6,gates:{annualDemand:true,evidenceFreshness:true,activeEvidence:true,soldEvidence:true,purchaseOffer:true,demand:true,supply:true,matchConfidence:true}});
 
 describe("the owner's minimum dollar profit AND return on landed cost", () => {
   it.each([[4,.4,true],[3,.3,false],[6,.3,true],[5,.25,false],[1,1,false],[4,.2999,false]])(

@@ -10,8 +10,9 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { publicationPreflight, publicationRequest } from "./lib/retailPublicationClient.mjs";
+import { pacificDate } from "./lib/dailyRetailSupervisor.mjs";
 import { createRetailAttempt, retailAttemptStatus } from "./lib/retailAttemptStatus.mjs";
-import { beginResearchWrite, readResearchSession, updateResearchSession } from "./lib/retailResearchSession.mjs";
+import { atomicJson, beginResearchWrite, readResearchSession, updateResearchSession } from "./lib/retailResearchSession.mjs";
 import { resumableResearchWorkflow, carryUnfinishedResearch, carryResearchCheckpoint } from "./lib/retailResearchBacklog.mjs";
 import { admittedSourceIds, assertResearchReady, assertWorkflowDraftFresh, browserRecoveryScan, freshWorkflowDraftSummary, researchProgress, scannerOutputPath, workflowFailure, WORKFLOW_RESEARCH_LIMIT } from "./lib/retailWorkflowState.mjs";
 const cwd = process.cwd(),
@@ -30,6 +31,12 @@ const args = new Map(
     return [key, value.join("=") || true];
   }),
 );
+const dailyDeals = args.has("dailyDeals");
+if (dailyDeals) {
+  if (["full", "sources", "browserOnly", "resume", "finish", "preflight"].some(key => args.has(key)))
+    throw new Error("--dailyDeals starts or retrieves today's local discovery. Use the exact context for research and finish.");
+  args.set("localOnly", true);
+}
 if (args.has("preflight")) {
   if (args.has("localOnly")) throw new Error("--localOnly does not contact the publication service; omit --preflight.");
   try {
@@ -58,18 +65,26 @@ let context = contextArgument
   ? JSON.parse(readFileSync(resolve(String(contextArgument)), "utf8"))
   : null;
 if (context) {
+  if (context.localOnly) args.set("localOnly", true);
   context.contextPath = resolve(String(contextArgument));
   if (context.publishedAt || context.supersededByRunId) throw new Error("This workflow is already published or superseded.");
   const savedDraft = JSON.parse(readFileSync(context.draftPath, "utf8"));
   if (savedDraft.runId !== context.runId || savedDraft.phase !== "scan") throw new Error("Workflow context does not identify its unpublished scan draft.");
+  if (context.localOnly && context.validatedAt) {
+    const final = JSON.parse(readFileSync(context.finalPath, "utf8"));
+    if (final.phase !== "final" || final.runId !== context.runId) throw new Error("Validated local final does not match this workflow.");
+    console.log(JSON.stringify({ reused: true, localOnly: true, status: "validated", runId: final.runId, finalPath: context.finalPath }));
+    process.exit(0);
+  }
   assertWorkflowDraftFresh(savedDraft);
 }
-const standaloneRefresh = ["browserOnly", "sources", "previousScan"].some(name => args.has(name));
+const standaloneRefresh = dailyDeals || ["browserOnly", "sources", "previousScan"].some(name => args.has(name));
 let priorWorkflows = [];
 const session = readResearchSession(cwd);
 const attempt = session ? { id: session.ownerAttemptId, startedAt: session.attemptStartedAt } : createRetailAttempt();
 try {
-priorWorkflows = !context ? readUnfinishedWorkflows() : [];
+// The bounded daily scan owns its cohort. It never supersedes a broad workflow.
+priorWorkflows = !context ? readUnfinishedWorkflows(dailyDeals) : [];
 if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
   const pending = context ? { context } : resumableResearchWorkflow(priorWorkflows);
   if (pending) {
@@ -98,13 +113,24 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
       previousScanPath,
       previousScan: previousScanPath ? JSON.parse(readFileSync(previousScanPath, "utf8")) : null,
     }) : null;
-    const today = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Los_Angeles",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
-    const latest = latestRetailScan(dir);
+    const today = pacificDate(Date.now());
+    if (dailyDeals) {
+      const previous = readdirSync(dir).filter(name => {
+        const match = /^workflow-(\d{13})\.json$/.exec(name);
+        return match && pacificDate(Number(match[1])) === today;
+      })
+        .map(name => JSON.parse(readFileSync(join(dir, name), "utf8")))
+        .find(saved => saved.dailyDealDate === today && saved.draftPath && existsSync(saved.draftPath));
+      if (previous?.planPath || previous?.validatedAt) {
+        console.log(JSON.stringify({ reused: true, contextPath: previous.contextPath, draftPath: previous.draftPath,
+          planPath: previous.planPath, status: previous.status }, null, 2));
+        process.exit(0);
+      }
+      if (previous) {
+        throw new Error(`Discovery already saved. Resume the exact context to finish preparing research: ${previous.contextPath}`);
+      }
+    }
+    const latest = dailyDeals ? null : latestRetailScan(dir);
     const localHour = Number(
       new Intl.DateTimeFormat("en-US", {
         timeZone: "America/Los_Angeles",
@@ -146,7 +172,8 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
     ].slice(0, 12);
     context = {
       version: 1,
-      mode: recovery || explicitSources ? "refresh" : full || !selected.length ? "full" : "refresh",
+      ...(dailyDeals ? { dailyDealDate: today, localOnly: true } : {}),
+      mode: dailyDeals || recovery || explicitSources ? "refresh" : full || !selected.length ? "full" : "refresh",
       startedAt: new Date().toISOString(),
       runId: "workflow-" + Date.now(),
       ...(recovery ? { browserOnly: true, previousScanPath, previousRunId: recovery.previousRunId, requestedSourceIds: recovery.sourceIds } : {}),
@@ -157,9 +184,13 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
     if (!recovery) {
       if (context.mode === "full") cadence.lastBroadDate = today;
       cadence.rotation = offset + 4;
-      writeFileSync(cadencePath, JSON.stringify(cadence, null, 2));
+      atomicJson(cadencePath, cadence);
     }
-    const scanArgs = recovery?.scanArgs ?? ["scripts/runRetailArbitrageScan.mjs", "--skipUpload", "--skipActiveEnrichment"];
+    const scanArgs = recovery?.scanArgs ?? ["scripts/runRetailArbitrageScan.mjs", "--skipUpload", ...(dailyDeals ? ["--profitHunt", "--dailySchedule", "--skipEbaySync", "--outputDir=exports/arbitrage-finds"] : ["--skipActiveEnrichment"])];
+    if (dailyDeals) scanArgs.push("--maxResearchPoolSize=3", "--fetchRetries=1", "--fetchTimeoutMs=7000",
+      "--genericMaxPages=2", "--discoveryDetailLimit=8", "--walmartMaxPages=1", "--walmartAvailabilityDetailLimit=4",
+      "--ebayPurchaseMaxLanes=12", "--ebayPurchaseMaxPagesPerLane=1", "--ebayPurchaseMaxDetailRequests=48",
+      "--maxDiscoveredSalePages=2", "--shopifyMaxPages=2");
     if (args.has("reviewedOffers")) scanArgs.push("--reviewedOffers=" + argumentPath("reviewedOffers"));
     if (args.has("webDiscovery")) scanArgs.push("--webDiscovery=" + argumentPath("webDiscovery"));
     if (browserObservationsPath) {
@@ -168,14 +199,35 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
     if (browserObservationsPath && !recovery) {
       scanArgs.push("--browserObservations=" + context.browserObservationsPath);
     }
-    if (context.mode === "refresh" && !recovery)
+    if (context.mode === "refresh" && !recovery && !dailyDeals)
       scanArgs.push("--sources=" + selected.join(","), "--skipEbaySync");
+    // Recheck handles only. The adapter requires a fresh same-origin observation.
+    if (dailyDeals) {
+      const recent = readdirSync(dir).filter(name => /^retail-arbitrage-\d{4}-\d\d-\d\dT[\d-]+Z\.json$/.test(name))
+        .sort().reverse().slice(0, 3);
+      for (const name of recent) {
+        try {
+          const file = join(dir, name), prior = JSON.parse(readFileSync(file, "utf8"));
+          if (prior.phase === "scan" && Array.isArray(prior.discoveryCandidates) &&
+              Date.now() - Date.parse(prior.createdAt) < 7 * 86400000) {
+            scanArgs.push("--huntCatalog=" + file);
+            break;
+          }
+        } catch { console.warn("Skipped unreadable optional recheck catalog"); }
+      }
+    }
     const scanResult = run(scanArgs, true);
     process.stdout.write(scanResult.stdout);
     const draftPath = resolve(scannerOutputPath(scanResult.stdout));
     if (draftPath === previousScanPath) throw new Error("The scanner returned the previous artifact instead of a new draft.");
     const draft = carryUnfinishedResearch(JSON.parse(readFileSync(draftPath, "utf8")), priorWorkflows);
-    writeFileSync(draftPath, JSON.stringify(draft, null, 2));
+    if (dailyDeals && draft.profitHunt && (!admittedSourceIds(draft).length || !draft.researchCandidates.length)) {
+      // An entirely unproductive acquisition has no cohort to resume. Keep
+      // the artifact for audit and leave the next scheduled slot eligible.
+      context.failedAcquisition = { runId: draft.runId, draftPath };
+      throw Error(!admittedSourceIds(draft).length ? "No verified source coverage" : "No selected offers");
+    }
+    atomicJson(draftPath, draft);
     Object.assign(context, freshWorkflowDraftSummary(draft, context));
     context.draftPath = draftPath;
     context.checkpointPath = join(
@@ -183,14 +235,8 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
       `research-checkpoint-${draft.runId}.json`,
     );
     if (!existsSync(context.checkpointPath))
-      writeFileSync(
-        context.checkpointPath,
-        JSON.stringify(carryResearchCheckpoint(draft, priorWorkflows), null, 2),
-      );
-    importBrowserResearch();
-    prepareResearchPlan();
-    context.researchProgress = researchProgress(JSON.parse(readFileSync(context.draftPath, "utf8")), readCheckpoint(context.checkpointPath, draft.runId));
-    writeFileSync(contextPath, JSON.stringify(context, null, 2));
+      atomicJson(context.checkpointPath, carryResearchCheckpoint(draft, priorWorkflows));
+    atomicJson(contextPath, context);
     // Retire prior contexts only after the fresh cohort and reusable checkpoint
     // are durable. Historical drafts/checkpoints remain intact for audit; their
     // unrediscovered offers are explicitly deferred, never counted as completed.
@@ -200,6 +246,9 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
       writeFileSync(`${path}.tmp`, JSON.stringify({ ...prior.context, supersededByRunId: context.runId, supersededAt: new Date().toISOString() }, null, 2));
       renameSync(`${path}.tmp`, path);
     }
+    importBrowserResearch();
+    prepareResearchPlan();
+    context.researchProgress = researchProgress(JSON.parse(readFileSync(context.draftPath, "utf8")), readCheckpoint(context.checkpointPath, draft.runId));
     await status("research");
     console.log(
       JSON.stringify(
@@ -235,8 +284,14 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
       // Refresh the selected current cohort. The enrichment command reuses
       // only current complete checks.
       const active = run(["scripts/enrichArbitrageActiveEbay.mjs",
-        "--file=" + relative(cwd, context.draftPath), "--pages=100"], true);
+        "--file=" + relative(cwd, context.draftPath), ...(context.dailyDealDate ?
+          ["--pages=2", "--eligiblePlan=" + context.planPath] : ["--pages=100"])], true);
       process.stdout.write(active.stdout);
+      if (draft.profitHunt) {
+        const result = JSON.parse(active.stdout.trim().split("\n").at(-1));
+        context.activeChecks = { completed: result.completed ?? 0, failures: result.failed ?? 0, remaining: result.remaining ?? 0 };
+        if (result.failed || result.remaining) throw Error("Active market checks unavailable. Retain completed research for retry.");
+      }
     }
     const result = run(
       ["scripts/curateRetailArbitrageRun.mjs", context.draftPath, research],
@@ -252,7 +307,7 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
     if (partial) final.sourceUpdateVersion = 1;
     final.researchProgress = context.researchProgress;
     final.researchQueue = context.researchQueue;
-    writeFileSync(curated.finalPath, JSON.stringify(final, null, 2));
+    atomicJson(curated.finalPath, final);
     run([
       "scripts/uploadLatestArbitrageFinds.mjs",
       "--file=" + curated.finalPath,
@@ -264,6 +319,12 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
     ]);
     context.updatedSourceIds = admittedSourceIds(final);
     context.updatedSourceCount = context.updatedSourceIds.length;
+    if (draft.profitHunt && context.planPath) {
+      const completed = JSON.parse(readFileSync(context.planPath, "utf8")).completed;
+      const times = completed.map(row => Date.parse(row.acceptedAt));
+      if (!times.length || !times.every(Number.isFinite)) throw Error("Missing fresh window identity");
+      context.evidenceExpiresAt = new Date(Math.min(Date.parse(draft.createdAt), ...times) + 6 * 3600000).toISOString();
+    }
     context.finalPath = curated.finalPath;
     context.publicationMode = final.publicationMode;
     if (args.has("localOnly")) context.validatedAt = new Date().toISOString();
@@ -299,11 +360,13 @@ function argumentPath(name) {
   if (!existsSync(path)) throw new Error(`--${name} file not found: ${path}`);
   return path;
 }
-function readUnfinishedWorkflows() {
+function readUnfinishedWorkflows(onlyBoundDaily = false) {
   return readdirSync(dir).filter(name => /^workflow-\d+\.json$/.test(name)).flatMap(name => {
     try {
       const contextPath = join(dir, name);
+      if (onlyBoundDaily && resolve(session?.contextPath ?? ".") !== contextPath) return [];
       const saved = JSON.parse(readFileSync(contextPath, "utf8"));
+      if (onlyBoundDaily && !saved.dailyDealDate) return [];
       if (saved.publishedAt || saved.supersededByRunId || !saved.draftPath || !existsSync(saved.draftPath)) return [];
       const draft = JSON.parse(readFileSync(saved.draftPath, "utf8"));
       const checkpoint = saved.checkpointPath && existsSync(saved.checkpointPath)
@@ -363,7 +426,7 @@ async function status(state, funnel) {
   context.status = state;
   context.updatedAt = new Date().toISOString();
   context.lastAttempt = attempt;
-  writeFileSync(context.contextPath, JSON.stringify(context, null, 2));
+  atomicJson(context.contextPath, context);
   if (session && context.draftPath && context.checkpointPath && !context.publishedAt) {
     updateResearchSession(cwd, process.env.RETAIL_RESEARCH_OWNER, "bind", { contextPath: context.contextPath });
     context.browserRecovery = JSON.parse(readFileSync(context.contextPath, "utf8")).browserRecovery;

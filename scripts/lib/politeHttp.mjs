@@ -6,6 +6,10 @@ export function createPoliteFetcher(options = {}) {
   const maxConcurrency = positiveInteger(options.maxConcurrency, 6);
   const maxPerHost = positiveInteger(options.maxPerHost, 1);
   const minHostDelayMs = nonNegativeNumber(options.minHostDelayMs, 200);
+  // Distinct storefront domains can still draw on a shared platform limit.
+  const pacedHosts = options.pacedHosts;
+  const minStartIntervalMs = nonNegativeNumber(options.minStartIntervalMs, 0);
+  let nextGroupStart = 0;
   const maxRetries = nonNegativeInteger(options.maxRetries, 2);
   const baseRetryDelayMs = nonNegativeNumber(options.baseRetryDelayMs, 350);
   const maxRetryDelayMs = nonNegativeNumber(options.maxRetryDelayMs, 30_000);
@@ -15,6 +19,7 @@ export function createPoliteFetcher(options = {}) {
   const hostState = new Map();
   let active = 0;
   let scheduled = false;
+  let wakeup;
 
   return function politeFetch(url, init) {
     const host = hostFor(url);
@@ -32,16 +37,17 @@ export function createPoliteFetcher(options = {}) {
 
   function runQueue() {
     scheduled = false;
+    clearTimeout(wakeup);
     if (active >= maxConcurrency || queue.length === 0) return;
 
     const now = Date.now();
     let soonestDelay = Number.POSITIVE_INFINITY;
-    let launched = false;
 
     for (let index = 0; index < queue.length && active < maxConcurrency; ) {
       const task = queue[index];
       const state = getHostState(task.host);
-      const delay = Math.max(0, state.nextAt - now);
+      const paced = pacedHosts?.has(task.host);
+      const delay = Math.max(0, state.nextAt - now, paced ? nextGroupStart - now : 0);
       if (state.active >= maxPerHost || delay > 0) {
         if (delay > 0) soonestDelay = Math.min(soonestDelay, delay);
         index += 1;
@@ -49,14 +55,14 @@ export function createPoliteFetcher(options = {}) {
       }
 
       queue.splice(index, 1);
-      launched = true;
+      if (paced) nextGroupStart = now + minStartIntervalMs;
       active += 1;
       state.active += 1;
       void execute(task, state);
     }
 
-    if (!launched && Number.isFinite(soonestDelay)) {
-      setTimeout(schedule, Math.max(1, soonestDelay));
+    if (active < maxConcurrency && Number.isFinite(soonestDelay)) {
+      wakeup = setTimeout(schedule, Math.max(1, soonestDelay));
     }
   }
 

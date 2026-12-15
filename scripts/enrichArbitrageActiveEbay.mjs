@@ -80,7 +80,14 @@ async function main() {
   // discard valid evidence collected earlier by another scan or worktree.
   writeFileSync(latestPath, JSON.stringify(payload, null, 2));
   persistCache();
-  const queue = buildQueue(researchFinds).slice(0, maxQueries);
+  let candidates = researchFinds;
+  if (args.has("eligiblePlan")) {
+    const plan = JSON.parse(readFileSync(resolve(args.get("eligiblePlan")), "utf8"));
+    if (plan.runId !== payload.runId || !Array.isArray(plan.completed)) throw new Error("Active checks require this draft's completed research plan");
+    const eligible = new Set(plan.completed.filter(task => task.periodDays === 90).flatMap(task => task.findIds));
+    candidates = researchFinds.filter(find => eligible.has(find.id));
+  }
+  const queue = buildQueue(candidates).slice(0, maxQueries);
   const startedAt = new Date().toISOString();
   let completed = 0;
   let withLowest = 0;

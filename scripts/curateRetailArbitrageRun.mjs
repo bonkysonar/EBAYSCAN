@@ -71,8 +71,8 @@ const researchMemory = existsSync(memoryPath)
   : {};
 const browserPath = resolve(workspace, "exports/arbitrage-finds/browser-source-observations.json");
 const browserCaptures = existsSync(browserPath) ? JSON.parse(readFileSync(browserPath, "utf8")) : {};
-const localIndexPath = resolve(workspace, "exports/sold-history/sold-comps-index.json");
-const localIndex = existsSync(localIndexPath) ? JSON.parse(readFileSync(localIndexPath, "utf8")) : null;
+const localIndexPath = resolve(workspace, process.env.RETAIL_SOLD_INDEX_PATH || "exports/sold-history/sold-comps-index.json");
+const localIndex = payload.soldHistorySync?.status !== "invalid_index" && existsSync(localIndexPath) ? JSON.parse(readFileSync(localIndexPath, "utf8")) : null;
 const marketplaceCapturesPath = resolve(workspace, "exports/arbitrage-finds/browser-product-research.json");
 const marketplaceCaptures = existsSync(marketplaceCapturesPath) ? JSON.parse(readFileSync(marketplaceCapturesPath, "utf8")) : {};
 const marketplaceDemand = createMarketplaceAlbumDemandIndex(marketplaceCaptures, curatedAt);
@@ -180,11 +180,14 @@ const finalPayload = {
   researchCoverage: { status: selection.excluded.length ? "partial" : "complete", excluded: selection.excluded.length, reason: "Excluded offers remain unpriceable, not researched zero-demand results." },
   createdAt: scanCreatedAt,
   researchCandidates: undefined,
+  shadowReserves: undefined,
+  profitHunt: undefined,
   discoveryCandidates: undefined,
   funnel,
   curatedAt,
   evaluatedAt: curatedAt,
-  finds,
+  finds: payload.profitHunt ? finds.map(({ historySearchAlbum, researchDemand, researchPriority,
+    sellerHistoryMatch, researchScreen, ...published }) => published) : finds,
   phase: "final",
   publicationStatus: "final",
   runId,
@@ -274,6 +277,7 @@ function curateFind(find) {
     ebayResearchSearchComplete: researchCheckpointComplete(
       buildProductResearchPlan([find])[0] ?? { variants: [] },
       rawResearch.entries?.find((entry) => entry.findId === find.id),
+      new Date(), payload.researchFirstWindowDays,
     ),
     ebayResearchUpdatedAt: researchCheckedAt,
     ebayResearchUrl: research.url || find.ebayResearchUrl,
@@ -349,6 +353,9 @@ function curateFind(find) {
     );
   }
 
+  if (research.status !== "validated" && output.soldEvidence) {
+    output.soldEvidence = { ...output.soldEvidence, annualListingBenchmark: null };
+  }
   output.notes = unique(notes);
   return evaluateOpportunity(output, {}, curatedAt);
 }

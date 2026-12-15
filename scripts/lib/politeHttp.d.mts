@@ -6,6 +6,8 @@ export type PoliteFetchOptions = {
   maxRetries?: number;
   maxRetryDelayMs?: number;
   minHostDelayMs?: number;
+  pacedHosts?: Set<string>;
+  minStartIntervalMs?: number;
   requestTimeoutMs?: number;
   retryStatuses?: Set<number>;
   sleep?: (milliseconds: number) => Promise<void>;

@@ -1,0 +1,439 @@
+import { dailyMetrics, digest, frozenSelection, missingReceipts, recordBlockedTask, recoveryPlan } from "./lib/dailyRecovery.mjs";
+import { admittedSourceIds, researchProgress } from "./lib/retailWorkflowState.mjs";
+import { verifyRelease, runProbes } from "./lib/workerPreflight.mjs";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { acquireResearchMutex, acquireResearchSession, atomicJson, beginResearchWrite, readResearchSession, updateResearchSession } from "./lib/retailResearchSession.mjs";
+import { repairRetailCheckpoint } from "./lib/repairRetailCheckpoint.mjs";
+import { assertResearchReady } from "./lib/retailWorkflowState.mjs";
+import { claimAlert, claimAttempt, confirmAlert, failAttempt, failureCode, newCycle, pacificDate, recordPublication } from "./lib/dailyRetailSupervisor.mjs";
+import { publishDailyFinal, readHostedReport } from "./lib/verifiedRetailPublication.mjs";
+import { publicationRequest } from "./lib/retailPublicationClient.mjs";
+
+const cwd = process.cwd();
+const reports = join(cwd, "exports", "arbitrage-finds");
+const cycles = join(cwd, "exports", "daily-retail-control");
+const [action = "status", ...argv] = process.argv.slice(2);
+const args = Object.fromEntries(argv.map(arg => { const split = arg.indexOf("="); return [arg.slice(2, split), arg.slice(split + 1)]; }));
+const day = args.day ?? pacificDate(new Date());
+const owner = process.env.CODEX_THREAD_ID;
+if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || (["run", "repair"].includes(action) && day !== pacificDate(new Date())))
+  throw Error("Scan attempts use the current Pacific calendar date");
+if (!["status", "alerts"].includes(action) && !/^[A-Za-z0-9_-]{1,100}$/.test(owner ?? "")) throw Error("This command requires its own chat ID");
+const file = join(cycles, day + ".json");
+const load = path => JSON.parse(readFileSync(path, "utf8"));
+mkdirSync(cycles, { recursive: true });
+mkdirSync(reports, { recursive: true });
+// Separate lock from the scan writer. It is held only during a CLI invocation,
+// never across chat/browser turns. Its process identity permits crash recovery.
+const release = acquireResearchMutex(cycles, {});
+process.once("exit", release);
+const state = existsSync(file) ? load(file) : newCycle(day);
+const save = () => atomicJson(file, state);
+const live = () => {
+  const attempt = state.attempts.at(-1);
+  if (attempt?.owner !== owner || attempt.endedAt || state.proof || !(Date.parse(attempt.deadline) > Date.now()))
+    throw Error("No current owned attempt");
+  return attempt;
+};
+const watchdogRoot = process.env.RETAIL_WATCHDOG_ROOT ?? join(process.env.USERPROFILE, "OneDrive", "Documents", "Studio Director Agent");
+
+function contextForDay() {
+  const names = existsSync(reports) ? readdirSync(reports).filter(name => {
+    const match = /^workflow-(\d{13})\.json$/.exec(name);
+    return match && pacificDate(Number(match[1])) === day;
+  }) : [];
+  const matches = names.map(name => ({ ...load(join(reports, name)), contextPath: join(reports, name) }))
+    .filter(context => context.dailyDealDate === day && context.draftPath && !context.supersededByRunId);
+  if (matches.length > 1) throw Error("Conflicting daily contexts");
+  const context = matches[0];
+  if (context && [context.finalPath, context.draftPath, context.checkpointPath, context.planPath]
+      .some(path => path && dirname(resolve(path)) !== reports)) throw Error("Unexpected daily artifact path");
+  return context;
+}
+
+function reserveResearch() {
+  const current = readResearchSession(cwd);
+  if (current?.ownerToken && current.ownerThreadId === owner) {
+    process.env.RETAIL_RESEARCH_OWNER = current.ownerToken;
+    updateResearchSession(cwd, current.ownerToken, "renew");
+    return;
+  }
+  const session = acquireResearchSession(cwd, { ownerThreadId: owner, binding: current?.binding ?? load(join(cycles, "browser-binding.json")),
+    previousOwner: args.previousOwner ? load(resolve(args.previousOwner)) : undefined });
+  process.env.RETAIL_RESEARCH_OWNER = session.ownerToken;
+}
+function releaseOwnResearch() {
+  const session = readResearchSession(cwd);
+  if (session?.ownerThreadId === owner && session.ownerToken)
+    updateResearchSession(cwd, session.ownerToken, "release");
+}
+async function workflow(argument, deadline) {
+  const time = Date.parse(deadline) - Date.now();
+  if (!(time > 0)) throw Error("Worker deadline elapsed");
+  let heartbeat;
+  const timer = setInterval(() => {
+    if (!heartbeat) heartbeat = syncHostedStatus().finally(() => { heartbeat = null; });
+  }, 60000);
+  try {
+    await new Promise((ok, reject) => {
+      const child = spawn(process.execPath, ["scripts/runRetailWorkflow.mjs", argument], {
+        cwd, env: process.env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
+        detached: process.platform !== "win32",
+      });
+      let error = "", expired = false;
+      child.stderr.on("data", data => { error = (error + data).slice(-4096); });
+      const timeout = setTimeout(() => {
+        expired = true;
+        if (!child.pid || child.exitCode !== null) return;
+        if (process.platform === "win32")
+          spawnSync("taskkill.exe", ["/T", "/PID", String(child.pid), "/F"], { windowsHide: true, timeout: 10000 });
+        else { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill(); } }
+      }, time);
+      child.once("error", reject);
+      child.once("close", code => {
+        clearTimeout(timeout);
+        if (expired) reject(Error("Worker deadline elapsed"));
+        else if (code !== 0) reject(Error(error || "Workflow step failed"));
+        else ok();
+      });
+    });
+  } finally { clearInterval(timer); await heartbeat; }
+}
+function move(attempt, stage) {
+  if (attempt.stage !== stage) attempt.progressAt = new Date().toISOString();
+  attempt.stage = stage;
+  save();
+}
+
+function captureProgress(context) {
+  const draft = load(context.draftPath);
+  const manifest = frozenSelection(draft);
+  if (state.manifest && (manifest.runId !== state.manifest.runId ||
+      digest(manifest.selection) !== digest(state.manifest.selection) ||
+      manifest.sources !== state.manifest.sources)) throw Error("Daily acquisition identity conflict");
+  if (!state.manifest) {
+    state.manifest = manifest;
+    state.acquisitionHash = digest(draft);
+  }
+  const plan = load(context.planPath);
+  state.runId = context.runId;
+  if (plan.runId !== context.runId || draft.runId !== context.runId) throw Error("Wrong research plan identity");
+  const progress = researchProgress(draft, load(context.checkpointPath));
+  const queue = plan.summary;
+  const attempt = state.attempts.at(-1);
+  const stamp = digest([progress, queue, plan.completed.map(task => task.taskId)]);
+  if (attempt.progressHash !== stamp) {
+    attempt.progressHash = stamp;
+    attempt.progressAt = new Date().toISOString();
+  }
+  Object.assign(state, { progress, queue, updated: admittedSourceIds(draft).length });
+  save();
+  return { draft, plan, ...recoveryPlan(plan, state) };
+}
+
+async function run() {
+  // During rollout an earlier unsupervised attempt may already have finished
+  // today's scan. Count that real attempt and carry its exact validated final.
+  const oldPath = join(reports, "attempt-receipt-" + day.replaceAll("-", "") + ".json");
+  if (!state.attempts.length && existsSync(oldPath)) {
+    const previous = load(oldPath), context = contextForDay();
+    if (context?.validatedAt && previous.runId === context.runId && previous.localValidation === "validated" &&
+        previous.publication === "not_attempted" && Number.isFinite(Date.parse(previous.observedAt))) {
+      state.attempts.push({ number: 1, owner: "previous-daily-runner", stage: "publication", startedAt: context.startedAt,
+        endedAt: previous.observedAt, failure: "local_only", evidencePath: oldPath });
+      save();
+    }
+  }
+  if (state.attempts.at(-1)?.failure === "approval_denied" && !state.alert && !state.proof)
+    return { action: "approval_required", retry: "stop_until_authorized" };
+  const claim = claimAttempt(state, owner, Date.now());
+  save();
+  if (claim.action !== "work") return claim;
+  const attempt = state.attempts.at(-1);
+  try {
+    const release = verifyRelease(cwd);
+    attempt.release = release;
+    attempt.scheduled = args.scheduled === "true" || attempt.scheduled === true;
+    let context = contextForDay();
+    if (!context?.validatedAt) {
+      move(attempt, context ? "research" : "discovery");
+      if (!attempt.probes && (readResearchSession(cwd)?.binding || existsSync(join(cycles, "browser-binding.json")))) {
+        await syncHostedStatus();
+        attempt.probes = await runProbes(cwd, !context);
+        save();
+        if (!context && !attempt.probes.transport) throw Error("Network probes failed before discovery");
+      }
+      const current = readResearchSession(cwd);
+      if (current?.ownerToken && current.ownerThreadId !== owner && !args.previousOwner) {
+        return { action: "verify_previous_owner", ownerThreadId: current.ownerThreadId,
+          ownerAttemptId: current.ownerAttemptId, leaseExpiresAt: current.leaseExpiresAt, deadline: attempt.deadline };
+      }
+      reserveResearch();
+      if (context) {
+        const endWrite = beginResearchWrite();
+        try {
+          const repaired = repairRetailCheckpoint(context);
+          if (repaired) { attempt.repairs = [...(attempt.repairs ?? []), repaired]; save(); }
+        } finally { endWrite(); }
+      }
+      await workflow(context ? "--resume=" + context.contextPath : "--dailyDeals", attempt.deadline);
+      context = contextForDay();
+      if (!context?.planPath) throw Error("Workflow did not produce its daily research plan");
+      state.runId = context.runId;
+      move(attempt, "research");
+      const { next, remaining, blocked, retryLater } = captureProgress(context);
+      if (!state.updated) throw Error("No verified source coverage");
+      try { assertResearchReady(state.progress, state.queue); } catch {
+        return { action: "research", next, remaining, blocked, retryLater, attempt: attempt.number, deadline: attempt.deadline, priorFailure: attempt.priorFailure,
+          contextPath: context.contextPath, draftPath: context.draftPath, checkpointPath: context.checkpointPath, planPath: context.planPath };
+      }
+      move(attempt, "validation");
+      await workflow("--finish=" + context.contextPath, attempt.deadline);
+      context = contextForDay();
+    }
+    state.runId = context.runId;
+    move(attempt, "publication");
+    const final = load(context.finalPath);
+    state.manifest ??= frozenSelection(load(context.draftPath));
+    state.metrics = dailyMetrics(final, state.manifest);
+    state.progress = final.researchProgress;
+    state.queue = final.researchQueue;
+    state.updated = context.updatedSourceCount;
+    if (state.manifest.selection.length !== final.researchProgress.selected ||
+        (state.manifest.selection.length && !state.metrics.full && !final.researchProgress.excluded))
+      throw Error("Research incomplete for the daily three-album target");
+    if (!state.manifest.selection.length) throw Error("No selected offers for daily research");
+    state.coverage = { selected: final.researchProgress.selected, excluded: final.researchProgress.excluded ?? 0,
+      sources: final.sourceReports.length, impaired: final.sourceReports.filter(report =>
+        report.status === "error" || ["failed", "blocked", "empty"].includes(report.productParseHealth) ||
+        ["failed", "blocked"].includes(report.catalogHealth)).map(report => report.id) };
+    save();
+    live();
+    const proof = await publishDailyFinal({ ...context, deadline: attempt.deadline }, final);
+    recordPublication(state, proof, Date.now());
+    save();
+    return { action: "published", proof };
+  } catch (error) {
+    const code = failureCode(error, attempt.stage);
+    failAttempt(state, owner, code, Date.now());
+    save();
+    return { action: state.alert ? "check_alert" : "await_repair", attempt: attempt.number, stage: attempt.stage,
+      failure: code, detail: String(error.message).split("\n").filter(line => !line.trim().startsWith("at ")).slice(0, 2).join(" ").slice(0, 350) };
+  }
+}
+
+function syncWatchdog() {
+  if (!state.proof && !state.alert) return null;
+  if (state.watchdog?.recorded && state.watchdog.verified === Boolean(state.proof)) return state.watchdog;
+  const verified = Boolean(state.proof);
+  const when = verified ? state.proof.publishedAt : state.alert.createdAt;
+  const id = "daily-vinyl-retail-arbitrage-scan";
+  const dir = join(watchdogRoot, "outputs", "automation-watchdog", "private");
+  const revision = state.previousProof ? "-reconciled-" + state.attempts.length : "";
+  const path = join(dir, "events", id + "-" + day + revision + (verified ? "-published.json" : "-down.json"));
+  const partialCoverage = Boolean(state.coverage?.impaired?.length || state.coverage?.excluded || !state.metrics?.full);
+  try {
+    if (!existsSync(path)) atomicJson(path, { jobId: id, observedAt: new Date().toISOString(), ...(verified ? { completedAt: when } : {}),
+      verified, state: verified ? (partialCoverage ? "warning" : "succeeded") : "failed", runId: state.runId, evidencePath: file,
+      summary: verified ? "Daily source update published and verified by hosted run ID and content hashes." + (partialCoverage ? " Coverage is partial." : "")
+        : "Daily scanner exhausted three attempts. Last failure: " + state.attempts.at(-1).failure });
+    const stored = existsSync(join(dir, "state.json")) ? load(join(dir, "state.json")).jobs?.[id] : null;
+    const event = load(path);
+    if (!stored || Date.parse(stored.observedAt) < Date.parse(event.observedAt) ||
+        (stored.observedAt === event.observedAt && stored.evidencePath !== file)) {
+      const result = spawnSync(process.execPath, [join(watchdogRoot, "scripts", "automation-alerts.mjs"), "observe", path],
+        { cwd: watchdogRoot, encoding: "utf8", windowsHide: true, timeout: 10000 });
+      if (result.status !== 0 || JSON.parse(result.stdout).recorded !== true) throw Error("Watchdog processor rejected the event");
+    }
+    state.watchdog = { recorded: true, verified, path };
+  } catch { state.watchdog = { recorded: false, verified, path, retry: "watchdog_receipt" }; }
+  save();
+  return state.watchdog;
+}
+
+async function repair() {
+  if (state.proof) {
+    // An independent worker verifies the website even when the local journal says success.
+    try {
+      const hosted = await readHostedReport();
+      const exact = hosted?.runId === state.proof.runId && hosted.publication?.inputHash === state.proof.inputHash &&
+        hosted.publication?.payloadHash === state.proof.payloadHash;
+      const successor = hosted?.runId !== state.proof.runId && hosted?.publication?.runId === hosted?.runId &&
+        Date.parse(hosted?.publication?.publishedAt) > Date.parse(state.proof.publishedAt);
+      if (exact || successor) {
+        state.independentReadback = { result: exact ? "matched" : "newer_publication", at: new Date().toISOString() };
+        state.recheckPending = false;
+        save();
+        return { action: "published", proof: state.proof, independentReadback: state.independentReadback.result };
+      }
+    } catch { /* An unavailable read never invalidates a previously verified write. */ }
+    state.recheckPending = true;
+    save();
+    return { action: "verify_readback", retry: "read_only" };
+  }
+  return run();
+}
+
+function recordRepairCheck(outcome) {
+  // Independent liveness has its own receipt. It cannot mark the scan published.
+  const id = "vinyl-scanner-repair-and-outage-alert", at = new Date().toISOString();
+  const dir = join(watchdogRoot, "outputs", "automation-watchdog", "private", "events");
+  const path = join(dir, id + "-" + at.replace(/[:.]/g, "-") + ".json");
+  try {
+    atomicJson(path, { jobId: id, observedAt: at, completedAt: at, state: "succeeded", verified: true,
+      evidencePath: file, summary: "Independent vinyl repair worker checked the daily cycle. Result: " + outcome.action + "." });
+    const proc = spawnSync(process.execPath, [join(watchdogRoot, "scripts", "automation-alerts.mjs"), "observe", path],
+      { cwd: watchdogRoot, encoding: "utf8", windowsHide: true, timeout: 10000 });
+    return proc.status === 0 && JSON.parse(proc.stdout).recorded === true;
+  } catch { return false; }
+}
+
+function syncLocalPublication() {
+  if (!state.proof || state.localPublication?.recorded) return state.localPublication;
+  let unlock;
+  try {
+    unlock = acquireResearchMutex(cwd);
+    const context = contextForDay();
+    if (context?.runId !== state.proof.runId || !context.validatedAt) throw Error("Daily context mismatch");
+    if (context.hostedPublication?.payloadHash !== state.proof.payloadHash || context.publishedAt !== state.proof.publishedAt) {
+      const session = readResearchSession(cwd);
+      if (session?.ownerToken && session.ownerThreadId !== owner) throw Error("Research writer busy");
+      // The next day's normal research lease can now bind a new workflow.
+      atomicJson(context.contextPath, { ...context, publishedAt: state.proof.publishedAt, hostedPublication: state.proof });
+    }
+    state.localPublication = { recorded: true };
+  } catch { state.localPublication = { recorded: false }; }
+  finally { unlock?.(); }
+  save();
+  return state.localPublication;
+}
+
+async function syncHostedStatus() {
+  const attempt = state.attempts.at(-1);
+  if (!attempt || attempt.failure === "approval_denied") return;
+  const status = state.proof ? "partial" : attempt.endedAt ? "failed" :
+    attempt.stage === "discovery" ? "running" : "research";
+  const runId = state.proof?.runId ?? state.runId ?? "daily-" + day;
+  const startedAt = attempt.startedAt;
+  const final = state.proof || state.alert;
+  const key = digest([startedAt, runId, status, !!state.recheckPending]);
+  if (final && state.hostedStatus?.recorded && state.hostedStatus.key === key) return state.hostedStatus;
+  if (!attempt.endedAt && !state.proof && attempt.owner === owner) {
+    attempt.heartbeatAt = new Date().toISOString();
+    save();
+  }
+  try {
+    const read = async () => (await publicationRequest("/api/arbitrage/operations")).json();
+    const previous = await read();
+    if (Date.parse(previous.startedAt) > Date.parse(startedAt)) state.hostedStatus = { recorded: true, key, superseded: true };
+    else {
+      await publicationRequest("/api/arbitrage/operations", { method: "POST", body: {
+        runId, status, mode: "refresh", startedAt, attempt: attempt.number, proof: state.proof,
+        recheckPending: !!state.recheckPending, sourceCount: state.coverage?.sources ?? state.manifest?.requested?.length,
+        updatedSourceCount: state.updated, researchProgress: state.progress, researchQueue: state.queue } });
+      const result = await read();
+      state.hostedStatus = { key, recorded: result.runId === runId && result.status === status &&
+        result.startedAt === startedAt && result.attempt === attempt.number &&
+        (!state.proof || result.proof?.payloadHash === state.proof.payloadHash) };
+    }
+  } catch (error) { state.hostedStatus = { recorded: false, reason: failureCode(error, "status") }; }
+  save();
+  return state.hostedStatus;
+}
+
+function outstandingDays() {
+  return readdirSync(cycles).filter(name => /^\d{4}-\d\d-\d\d\.json$/.test(name))
+    .map(name => load(join(cycles, name))).filter(s => missingReceipts(s) ||
+      (s.attempts.length === 3 && !s.proof && !s.attempts.at(-1).endedAt && Date.parse(s.attempts.at(-1).deadline) <= Date.now()))
+    .map(s => s.day);
+}
+
+async function work() {
+  if (action === "status") return state;
+  if (action === "preflight") return { action: "ready", release: verifyRelease(cwd), probes: await runProbes(cwd, true) };
+  if (action === "alerts") return { days: outstandingDays() };
+  if (action === "run") return run();
+  if (action === "repair") return repair();
+  if (action === "pulse") {
+    live();
+    return { action: "heartbeat" };
+  }
+  if (action === "block") {
+    live();
+    const path = resolve(args.evidence ?? "");
+    if (dirname(path) !== cycles || !/^diagnostic-[a-z0-9-]+\.json$/i.test(path.slice(cycles.length+1)))
+      throw Error("Use a new private diagnostic-*.json in daily-retail-control");
+    const context = contextForDay();
+    const { plan, draft } = captureProgress(context);
+    const result = recordBlockedTask(state, plan, draft, load(path), readResearchSession(cwd), owner);
+    save();
+    return { action: "research", ...result, deadline: live().deadline, planPath: context.planPath };
+  }
+  if (action === "fail") {
+    if (["capture_incomplete", "edition_unresolved"].includes(args.code)) {
+      live();
+      const { next, blocked, retryLater } = captureProgress(contextForDay());
+      if (next) return { action: "research", next, reason: "independent_work_remaining" };
+      if (!blocked && !retryLater) throw Error("Resume the owned workflow and verify its research plan");
+    }
+    if (args.code === "worker_deadline" && Date.now() < Date.parse(state.attempts.at(-1)?.deadline))
+      throw Error("Attempt deadline is still active");
+    if (!["browser_disconnected", "seller_authentication", "capture_incomplete", "edition_unresolved", "writer_busy", "worker_deadline", "approval_denied"].includes(args.code)) throw Error("Use a documented failure code");
+    failAttempt(state, owner, args.code, Date.now()); save();
+    return { action: state.alert ? "check_alert" : "await_repair" };
+  }
+  if (action === "alert") {
+    const last = state.attempts.at(-1);
+    if (last && !last.endedAt && Date.parse(last.deadline) <= Date.now()) failAttempt(state, last.owner, "worker_deadline", Date.now());
+    save();
+    if (state.alert && !state.proof) {
+      // Corrupt local artifacts or a read outage cannot suppress outage delivery.
+      try {
+        const context = contextForDay();
+        if (context?.validatedAt) {
+          const proof = await publishDailyFinal(context, load(context.finalPath), { allowWrite: false });
+          if (proof) recordPublication(state, proof, Date.now());
+        }
+      } catch { /* Only positive proof cancels the pending incident. */ }
+    }
+    const claim = claimAlert(state, owner, Date.now()); save(); return claim;
+  }
+  if (action === "confirm-email") {
+    confirmAlert(state, owner, args.token, args.receipt, Date.now()); save(); return { action: "email_confirmed" };
+  }
+  if (action === "watchdog") {
+    // A missing terminal receipt may predate the new journal fields.
+    if (!state.progress && state.runId && state.attempts.at(-1)?.endedAt) {
+      try {
+        const context = contextForDay();
+        if (context?.runId === state.runId && context.planPath) captureProgress(context);
+      } catch { /* The watchdog can still record failure without the draft. */ }
+    }
+    return { action: "watchdog" };
+  }
+  if (action === "verify") {
+    if (!state.proof) return { action: "no_publication" };
+    return repair();
+  }
+  throw Error("Usage: run | repair | pulse | block --evidence=... | fail --code=... | status | alerts | alert | confirm-email | watchdog");
+}
+
+try {
+  const outcome = await work();
+  if (["run", "repair", "fail"].includes(action) && outcome.action !== "research") {
+    // A release failure never erases an already persisted publication or incident.
+    try { releaseOwnResearch(); } catch { outcome.cleanupPending = true; }
+  }
+  if (!["status", "alerts", "preflight"].includes(action) && !["busy", "no_publication"].includes(outcome.action)) {
+    outcome.localPublication = syncLocalPublication();
+    outcome.watchdog = syncWatchdog();
+    if (day === pacificDate(Date.now()) || state.proof || state.alert) outcome.hostedStatus = await syncHostedStatus();
+  }
+  if (action === "repair") {
+    outcome.repairWorkerRecorded = recordRepairCheck(outcome);
+    outcome.outstandingDays = outstandingDays();
+  }
+  console.log(JSON.stringify(outcome));
+} finally { process.removeListener("exit", release); release(); }

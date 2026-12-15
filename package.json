@@ -5,6 +5,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "arbitrage:scan": "node scripts/runRetailArbitrageScan.mjs --skipUpload",
+    "arbitrage:hunt": "node scripts/runRetailArbitrageScan.mjs --profitHunt --fetchRetries=0 --fetchTimeoutMs=7000 --genericMaxPages=2 --discoveryDetailLimit=8 --walmartMaxPages=1 --walmartAvailabilityDetailLimit=4 --ebayPurchaseMaxLanes=12 --ebayPurchaseMaxPagesPerLane=1 --ebayPurchaseMaxDetailRequests=48 --maxDiscoveredSalePages=2",
     "arbitrage:research-plan": "node scripts/prepareArbitrageResearchPlan.mjs",
     "arbitrage:upload": "node scripts/uploadLatestArbitrageFinds.mjs",
     "seller:analyze": "node scripts/runSellerPricing.mjs",

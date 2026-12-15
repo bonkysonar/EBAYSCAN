@@ -1,3 +1,4 @@
+import { dailyHealth } from "../lib/arbitrage/dailyHealth.mjs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   mkdirSync,
@@ -48,6 +49,11 @@ export async function retailOperations(
   token?: string | null,
   action = "status",
 ) {
+  if (method === "GET" && action === "health") {
+    const { readLatestPublishedArbitrageFinds } = await import("./arbitrageFindsApi.js");
+    const [attempt, result] = await Promise.all([read(cwd, "status.json"), readLatestPublishedArbitrageFinds(cwd)]);
+    return dailyHealth(attempt, result.status === "available" ? result.payload : null);
+  }
   if (method === "GET" && action === "status")
     return (await read(cwd, "status.json")) ?? { status: "unknown" };
   if (method === "POST" && action === "feedback") {
@@ -116,8 +122,14 @@ export async function retailOperations(
   )
     throw fail(400, "Invalid scan attempt.");
   const previous = await read(cwd, "status.json");
+  const receipt = input.proof as Record<string, unknown> | undefined;
+  const proof = receipt && receipt.runId === input.runId && ["partial", "published"].includes(String(input.status)) &&
+    [receipt.inputHash, receipt.payloadHash].every(hash => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash))
+    ? { runId: input.runId, publishedAt: validDate(receipt.publishedAt), inputHash: receipt.inputHash, payloadHash: receipt.payloadHash }
+    : null;
   const value = {
     version: 1,
+    ...(input.attempt ? { attempt: Math.min(3, bounded(input.attempt)), proof, recheckPending: input.recheckPending === true } : {}),
     runId: input.runId,
     status: input.status,
     mode: input.mode === "full" ? "full" : "refresh",
@@ -128,7 +140,7 @@ export async function retailOperations(
     researchProgress: boundedResearchProgress(input.researchProgress),
     researchQueue: boundedResearchQueue(input.researchQueue),
     lastPublishedAt: ["published", "partial"].includes(String(input.status))
-      ? new Date().toISOString()
+      ? proof?.publishedAt ?? new Date().toISOString()
       : (previous?.lastPublishedAt ?? null),
     message:
       input.status === "failed"
@@ -187,7 +199,7 @@ function boundedResearchProgress(value: unknown) {
   const pending = Math.max(bounded(input.pending), planned - validated - noRows - failed);
   const outsidePlan = bounded(input.outsidePlan);
   const complete = planned > 0 && completed === planned && validated + noRows === planned && failed === 0 && pending === 0 && outsidePlan === 0;
-  return { excluded: bounded(input.excluded), selected: planned + bounded(input.excluded), coverage: bounded(input.excluded) ? "partial" : "complete", planned, completed, validated, noRows, failed, pending: Math.min(planned, pending), researchedRows: bounded(input.researchedRows), limit: planned, outsidePlan, complete, status: planned === 0 ? "not_needed" : complete ? "complete" : "incomplete" };
+  return { excluded: bounded(input.excluded), selected: planned + bounded(input.excluded), coverage: !complete || bounded(input.excluded) ? "partial" : "complete", planned, completed, validated, noRows, failed, pending: Math.min(planned, pending), researchedRows: bounded(input.researchedRows), limit: planned, outsidePlan, complete, status: planned === 0 ? "not_needed" : complete ? "complete" : "incomplete" };
 }
 function boundedResearchQueue(value: unknown) {
   if (!value || typeof value !== "object") return null;

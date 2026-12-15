@@ -4,6 +4,7 @@ import { buildActiveSearchProfile, matchActiveListing } from "../lib/arbitrage/a
 import { productResearchRowMatchScore } from "../../scripts/lib/productResearchCuration.mjs";
 import { evaluateOpportunity } from "../lib/arbitrage/evaluateOpportunity.mjs";
 import { consideration } from "../lib/arbitrage/decisionList.mjs";
+import { annualEvidence } from "./annualDemandFixture.ts";
 
 const now = "2026-10-01T16:00:00Z";
 const page = () => ({ sourceId: "best-buy", artist: "Test Artist", title: "Test Album", capturedAt: now,
@@ -13,8 +14,8 @@ const page = () => ({ sourceId: "best-buy", artist: "Test Artist", title: "Test 
     text: "Free standard shipping on orders $35 and up. Free shipping is not available for Marketplace Products. The total is after coupons and before taxes." } });
 const parse = p => reviewedRetailOffers({ version: 1, captureMethod: "public_page_reader", pages: [p] }, now)[0];
 const find = () => ({ ...parse(page()),
-  soldEvidence: { capturedAt: now, condition: "new_sealed", conservativeResalePrice: 60, latestSaleDate: "2026-09-25", matchConfidence: "high", source: "ebay-product-research", status: "validated", velocityEvidence: "verified_window_totals", unitsSold90Days: 4, unitsSold365Days: 10,
-    observedWindow:{startDate:"2026-07-03",endDate:"2026-10-01"}, observedWindows: {90:{capturedAt:now,startDate:"2026-07-03",endDate:"2026-10-01"},365:{capturedAt:now,startDate:"2025-10-01",endDate:"2026-10-01"}} },
+  soldEvidence: { capturedAt: now, condition: "new_sealed", conservativeResalePrice: 60, latestSaleDate: "2026-09-25", matchConfidence: "high", status: "validated", unitsSold90Days: 4,
+    ...annualEvidence(now, 60, 20), unitsSold365Days: 20, observedWindows: {90:{capturedAt:now,startDate:"2026-07-03",endDate:"2026-10-01"},365:{capturedAt:now,startDate:"2025-10-01",endDate:"2026-10-01"}} },
   activeEvidence: { capturedAt: now, exactMatchedListingCount: 9, matchConfidence: "high", searchComplete: true, status: "available" },
   lowestActivePrice: 50, ebayResearchStatus: "validated" });
 

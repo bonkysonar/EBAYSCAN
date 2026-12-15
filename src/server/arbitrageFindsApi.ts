@@ -3,7 +3,8 @@ import { feedbackReceipt } from "./retailOperationsApi.js";
 import { mergeVerifiedSourceUpdates } from "./retailSourceUpdates.js";
 import { mergeAlbumBenchmarkUpdates } from "./retailEvidenceUpdates.js";
 import { readCurrentPublicBlobJson, preservePublicBlobVersion } from "./readCurrentPublicBlobJson.js";
-import { createHash, randomUUID } from "node:crypto";
+import { hashJson, redactSensitivePublicationData } from "../../scripts/lib/retailPublicationIdentity.mjs";
+import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -362,49 +363,6 @@ export async function uploadArbitrageFinds(
   };
 }
 
-function redactSensitivePublicationData<T>(value: T): T {
-  return redactSensitivePublicationValue(value) as T;
-}
-
-function redactSensitivePublicationValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactSensitivePublicationValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).flatMap(([key, nestedValue]) =>
-        key === "shippingDestinationPostalCode"
-          ? []
-          : [[key, redactSensitivePublicationValue(nestedValue)]],
-      ),
-    );
-  }
-  if (typeof value !== "string" || !/deliveryPostalCode/i.test(value))
-    return value;
-
-  try {
-    const url = new URL(value);
-    const filter = url.searchParams.get("filter");
-    let redacted = false;
-    if (filter) {
-      const safeFilter = filter
-        .split(",")
-        .filter((entry) => !/^deliveryPostalCode:/i.test(entry.trim()))
-        .join(",");
-      if (safeFilter !== filter) {
-        redacted = true;
-        if (safeFilter) url.searchParams.set("filter", safeFilter);
-        else url.searchParams.delete("filter");
-      }
-    }
-    if (url.searchParams.has("deliveryPostalCode")) {
-      url.searchParams.delete("deliveryPostalCode");
-      redacted = true;
-    }
-    return redacted ? url.toString() : "[redacted eBay delivery diagnostic]";
-  } catch {
-    return "[redacted eBay delivery diagnostic]";
-  }
-}
-
 function withAssessedRunQuality(
   payload: FinalArbitragePayload,
 ): FinalArbitragePayload {
@@ -649,7 +607,7 @@ export function isLegacyFinalArbitragePayload(
   );
 }
 
-async function readLatestPublishedArbitrageFinds(
+export async function readLatestPublishedArbitrageFinds(
   cwd: string,
 ): Promise<LatestArbitrageFindsResult> {
   if (hasBlobStore()) {
@@ -1402,22 +1360,7 @@ function safeLocalStoragePath(directory: string, storagePath: string) {
   return absolutePath;
 }
 
-function hashJson(value: unknown): string {
-  return createHash("sha256").update(stableJson(value)).digest("hex");
-}
 
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .filter((key) => record[key] !== undefined)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
 
 function campaignStatusSummary(
   campaigns: SaleCampaignLedger["campaigns"],

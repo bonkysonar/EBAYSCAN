@@ -47,10 +47,16 @@ export function parseSlickdealsFeed(xml) {
   return deals;
 }
 
-export async function discoverSlickdealsFeeds({ fetchPage, now = Date.now(), maxAgeHours = 48 } = {}) {
+export async function discoverSlickdealsFeeds({ fetchPage, now = Date.now(), maxAgeHours = 48, retailerFeeds = false } = {}) {
   const timestamp = Number(new Date(now));
   if (!Number.isFinite(timestamp) || !Number.isFinite(maxAgeHours) || maxAgeHours <= 0) throw new Error("Invalid feed freshness window");
-  const results = await Promise.all(SLICKDEALS_FEED_URLS.map(async url => {
+  const urls = [...SLICKDEALS_FEED_URLS];
+  if (retailerFeeds) for (const retailer of ["amazon", "target", "walmart"]) {
+    const url = new URL(SLICKDEALS_FEED_URLS[0]);
+    url.searchParams.set("q", retailer + " vinyl");
+    urls.push(url.href);
+  }
+  const results = await Promise.all(urls.map(async url => {
     try {
       const page = await fetchPage(url);
       const deals = parseSlickdealsFeed(page.html);

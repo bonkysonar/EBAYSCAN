@@ -1,4 +1,4 @@
-﻿# Record Scanner
+# Record Scanner
 
 Local-first record triage MVP for deciding whether vinyl records are probably below a resale processing threshold, worth keeping for manual processing, or ambiguous enough to inspect manually.
 
@@ -14,6 +14,42 @@ npm run dev
 ```
 
 Then open the Vite URL shown in the terminal, usually `http://127.0.0.1:5173`.
+
+## Daily scanner
+
+The [installed worker](DAILY_RETAIL_OPERATIONS.md) runs the bounded profit hunt with a three-album daily target. It records each attempt independently of the last verified report. The public [health check](https://ebayscan.vercel.app/api/arbitrage/operations?action=health) checks the Pacific date, worker heartbeat, completed research windows and publication hashes. The 30-day trial scores fully verified reports delivered by 8:40 a.m. Pacific and tracks sourcing results separately.
+
+## Local retail profit hunt
+
+Run `npm run arbitrage:hunt` to write a private discovery draft and interactive retail worksheet under `exports/profit-hunt/`. This leaves the scheduled runner, seller history sync and publication alone. The worksheet models delivered resale prices and combined freight. It omits eBay acquisition listings. Annual search links open Seller Hub for manual validation.
+
+The hunt samples ten regular sources plus seven rotating stores, and can include fresh browser observations. It defaults to at most three distinct albums for sold research. Set `RETAIL_SOLD_INDEX_PATH` in the process environment to use an existing private sold index outside the checkout. Add `-- --huntCatalog="path/to/retail-arbitrage-...json"` to seed up to 12 previously seen product handles per supported store. They share the store's request budget with new discoveries. Only current evidence can supply stock or prices. Missing or blocked pages leave coverage unknown.
+
+With eBay Browse credentials and a delivery ZIP, the hunt checks up to 15 preliminary profiles, two pages per query variant. Two distinct high-confidence delivered offers below the balanced resale target defer a lead. Missing competition earns no bonus. Use `-- --skipActiveEnrichment` to omit that check. Unchanged or more expensive retailer offers selected within seven days are deferred. A price cut or changed variant can reopen them.
+
+### Fast-turn research
+
+A low price alone cannot fill the research queue. The local hunt prioritizes repeat album sales. It also checks Dr. Dre’s *2001*, Pink Floyd’s *The Dark Side of the Moon* and up to five albums with retained New sales on at least two dates in the last 90 days. Only cleaned artist and title text is used for those searches. No artist name supplies a price or a sale count.
+
+The eBay Browse budget is one page per search and up to 48 item details across two Bullseye Deals searches, the album searches and three general price bands. An LP listed under CDs must have corroborating seller, item, price, stock, artist, release, format, type and barcode fields. A category conflict always stays a lead. Large lots and cumulative sold counters can trigger a check. Neither provides a sales rate. Private drafts retain the evidence separately from the worksheet. The six-hour eBay display limit still applies.
+
+The scanner writes a discovery draft. When the sold research planner processes that draft it checks 365 days first. One New, high-confidence matching listing must have at least 20 sales. Landed cost must beat the lowest qualifying average item price by at least $6. Only plausible survivors earn separate 90- and 30-day searches. Windows overlap and are never added.
+
+For this hunt, a BUY also requires at least 12 matching sales in 90 days, four in 30 days, a sale within 14 days, current verified acquisition and active evidence, and at least $7 net and 30% ROI after costs. The evaluator caps resale by the qualifying annual average and any lower verified active quote. The fast-turn hunt screens for $7 net and 30% ROI across stores. A record can qualify for purchase at that level only with all the required sales, supply, profit and offer evidence. The competition summary compares both thresholds against the same quotes. A reopened offer only earns further research. Other workflows keep their source settings, including $12 and 50% for eBay and Walmart. The slower observed pace must cover the proposed copy, active competing listings and residual eBay source stock within 30 days. Other sellers may have multiple copies. Treat inventory coverage as a screen, not a guarantee of when a copy will sell.
+
+Run `npm test` and `npm run build` to check the implementation. The discovery command skips upload and seller-history sync. The scheduled workflow is unchanged.
+
+Run `node scripts/replayRetailHunt.mjs <draft-directory> YYYY-MM-DD YYYY-MM-DD` for an offline comparison across inclusive UTC dates. This reuses the original discovery sets and slot counts, without applying today's competition to past dates. It measures research selection only.
+
+### Retry failed retailers
+
+Run `npm run arbitrage:hunt -- --recoverFrom="first-scan.json,second-scan.json"` with one or more local discovery draft paths. The scanner reads failed source IDs only, uses the current catalog and writes a separate dated draft and worksheet in `exports/source-repair/`. It skips seller sync, active comparisons and upload. Open **Retailer coverage and follow-up links** in the worksheet to check missing stores. An unchecked product link is a lead with no confirmed offer.
+
+Add `--emptyOnly` to retry a separate group of partial stores with zero offers and zero sale events. This keeps empty catalogs distinct from request failures. A retry never changes the original draft.
+
+The hunt reads fresh public observations from `exports/arbitrage-finds/browser-source-observations.json` when present. Override with `--browserObservations=path/to/observations.json`. The [browser inbox instructions](RETAIL_SOURCE_COVERAGE.md) describe the visible-page format. Recovery uses a valid product sample in place of another network request. The default hunt uses fresh samples at Target, Def Jam and Rough Trade when available. For Target, use the specific vinyl product page with its price and enabled purchase button. Exclude category price ranges. Browser samples expire in six hours. Always check the source-level counts and method before treating any retailer as covered.
+
+Shopify stores share a paced first pass before optional feed and sale-page work. Recovery checks up to six products per store. Normal discovery divides roughly 180 checks across stores, with a minimum of four and a maximum of 60 per store. Comprehensive scans retain the 60-product Ajax limit and the existing bulk feeds. The first 403 or 429 stops requests to that host for the run. After a shared rate limit, allow the stores to recover or use a permitted public browser observation.
 
 ## Hosting Status
 

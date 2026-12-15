@@ -1,3 +1,4 @@
+import { DailyScannerHealth } from "./DailyScannerHealth";
 import { useEffect, useState } from "react";
 import type { ArbitrageImportPayload, ArbitrageResearchProgress, ArbitrageResearchQueue } from "../lib/arbitrage/types";
 type Attempt = {
@@ -40,7 +41,7 @@ export function RetailScanStatus({
   const interrupted =
     attempt &&
     ["running", "research"].includes(attempt.status) &&
-    Date.now() - Date.parse(attempt.updatedAt ?? "") > 3 * 3600000;
+    Date.now() - Date.parse(attempt.updatedAt ?? "") > 5 * 60000;
   const publishedQueue = payload?.latestUpdateResearchQueue ?? payload?.researchQueue;
   const publicationTime = Date.parse(payload?.publishedAt ?? payload?.createdAt ?? "");
   const attemptTime = Date.parse(attempt?.updatedAt ?? attempt?.startedAt ?? "");
@@ -50,6 +51,7 @@ export function RetailScanStatus({
   const latestUpdateProgress = payload?.latestUpdateResearchProgress;
   return (
     <aside className="panel retail-scan-status" aria-label="Scanner freshness">
+      <DailyScannerHealth />
       <strong>
         {payload?.publicationMode === "evidence_updates"
           ? "Album price research updated · retail observations unchanged"
@@ -58,7 +60,7 @@ export function RetailScanStatus({
           : "Daily scanner"}
       </strong>
       <p>
-        Latest publication: {date(payload?.publishedAt ?? payload?.createdAt)}.
+        Latest report: {date(payload?.publishedAt ?? payload?.createdAt)}.
         Latest attempt: {date(attempt?.startedAt)}
         {attempt
           ? ` · ${interrupted ? "interrupted or overdue" : attempt.status}`
@@ -79,7 +81,7 @@ export function RetailScanStatus({
       {latestUpdateProgress ? (
         <ResearchSummary label="Latest published update" progress={latestUpdateProgress} />
       ) : payload?.researchProgress ? (
-        <ResearchSummary label="Published report" progress={payload.researchProgress} />
+        <ResearchSummary label="Scan report" progress={payload.researchProgress} />
       ) : null}
       {latestUpdateProgress && payload?.researchProgress ? (
         <details>

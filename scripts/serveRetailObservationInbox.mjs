@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -66,6 +67,19 @@ createServer(async (req, res) => {
     const previous = existsSync(targetPath)
       ? JSON.parse(readFileSync(targetPath, "utf8")).pages
       : [];
+    if (research) {
+      // Keep each browser revision independently of the rolling query index.
+      // Store beneath the existing private research archive, never in learning.
+      const revisions = resolve(dirname(targetPath), "research-revisions");
+      mkdirSync(revisions, { recursive: true });
+      for (const entry of incoming) {
+        const hash = createHash("sha256").update(JSON.stringify(entry)).digest("hex");
+        const path = resolve(revisions, hash + ".json");
+        if (!existsSync(path)) atomicJson(path, entry);
+        if (createHash("sha256").update(JSON.stringify(JSON.parse(readFileSync(path, "utf8")))).digest("hex") !== hash)
+          throw Error("Saved revision failed verification");
+      }
+    }
     const pages = research ? mergeSoldCaptures(previous, incoming) : [
       ...new Map(
         [...previous, ...incoming].map((entry) => [
@@ -82,9 +96,11 @@ createServer(async (req, res) => {
         { version: 1, captureMethod: "visible_browser", pages,
           ...(intake ? { intake: { assessedAt: new Date().toISOString(), summary: intake.summary, diagnostics: intake.diagnostics } } : {}) },
     );
+    if (JSON.stringify(JSON.parse(readFileSync(targetPath, "utf8")).pages) !== JSON.stringify(pages))
+      throw Error("Observation archive readback mismatch");
     const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
     const quality = research ? incoming.map(entry => {
-      const result = assessSoldCapture(entry);
+      const result = assessSoldCapture(pages.find(row => row.url === entry.url && row.capturedAt === entry.capturedAt && row.captureConflict) ?? entry);
       return `<li>${escape(entry.query)}: ${result.status === "complete" ? "Complete verified capture" : "Saved for repair"}${result.repairs.length ? `<ul>${result.repairs.map(text => `<li>${escape(text)}</li>`).join("")}</ul>` : ""}</li>`;
     }).join("") : intake
       ? `<li>Archive retained: ${intake.summary.accepted} usable fresh pages, ${intake.summary.expired} expired, ${intake.summary.rejected} excluded for review.</li>` +

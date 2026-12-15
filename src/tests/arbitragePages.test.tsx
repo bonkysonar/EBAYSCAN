@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RetailArbitrage } from "../components/RetailArbitrage";
 import { SiteWideSales } from "../components/SiteWideSales";
+import { annualEvidence } from "./annualDemandFixture";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -30,13 +31,15 @@ describe("arbitrage pages", () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({
       status: "available", fileName: "combined-shipping.json",
       payload: { createdAt: now(), phase: "final", runId: "combined-test",
-        finds: [{ ...validatedBuyFind(), sourceCountry: "US" }], sourceReports: [] },
+        finds: [{ ...validatedBuyFind(), costs: {}, sourceCountry: "US" }], sourceReports: [] },
     })));
     await render(<RetailArbitrage />);
     expect(container?.textContent).toContain("Combined-shipping scenario: 5 records");
     expect(container?.textContent).toContain("Tax still applies");
+    await selectResearchQueue();
     await clickButton("Runtime Test Album");
     expect(container?.textContent).toContain("$7.00 shipping ÷ 5 = $1.40 per record");
+    expect(container?.querySelector('[aria-label="Annual eBay demand"]')?.textContent).toContain("up to $39.00 in landed cost per copy");
     expect(container?.textContent).toContain("Bought alone, estimated net is $14.17");
     expect(container?.textContent).toContain("with $5.00 inbound shipping");
   });
@@ -345,7 +348,7 @@ describe("arbitrage pages", () => {
     });
     expect(container?.textContent).toContain("Research Candidate");
     expect(container?.querySelector(".arbitrage-find-row")?.textContent).not.toContain("Promising Candidate");
-    expect(container?.querySelector(".picks-albums")?.textContent).toContain("Promising Candidate");
+    expect(container?.querySelector(".picks-albums")?.textContent).toContain("No verified album buys");
     expect(container?.textContent).toContain("No recorded album demand yet");
     expect(container?.textContent).toContain("lower research priority until purchases are verified");
   });
@@ -613,7 +616,7 @@ describe("arbitrage pages", () => {
     expect(container?.textContent).toContain(
       "No records currently meet the decision-list requirements",
     );
-    expect(container?.querySelector('[aria-label="Decision-list blockers"]')?.textContent).toContain("1 published products checked; 0 qualify");
+    expect(container?.querySelector('[aria-label="Decision-list blockers"]')?.textContent).toContain("Checked 1 product. 0 qualify");
     expect(container?.textContent).toContain("retailer offer needs a fresh check");
 
     await act(async () => {
@@ -1355,6 +1358,7 @@ function validatedBuyFind(purchasePrice = 10) {
     condition: "new/sealed",
     conservativeResalePrice: 45,
     id: "runtime-buy",
+    costs: { inboundShipping: 5 },
     opportunityType: "product_deal",
     purchasePrice,
     purchaseOfferVerification: "direct_retailer",
@@ -1364,7 +1368,7 @@ function validatedBuyFind(purchasePrice = 10) {
       conservativeResalePrice: 45,
       latestSaleDate: capturedAt.slice(0, 10),
       matchConfidence: "high",
-      source: "local-own-sales-history",
+      ...annualEvidence(capturedAt, 45),
       status: "validated",
       unitsSold30Days: 5,
       unitsSold90Days: 12,

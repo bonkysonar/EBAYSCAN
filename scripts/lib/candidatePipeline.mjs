@@ -1,5 +1,7 @@
 import { retailEligibility, hasResearchableRetailIdentity } from "./retailIdentity.mjs";
+import { fastResearchSignal, watchedAlbumKey } from "./fastResearch.mjs";
 import { researchDemand } from "./albumDemand.mjs";
+import { compareHuntScreens, huntScreen, unavailableVariant } from "./retailHunt.mjs";
 import { defaultArbitrageSettings, evaluateOpportunity } from "../../src/lib/arbitrage/evaluateOpportunity.mjs";
 import { buildSoldResearchQueryVariants } from "../../src/lib/arbitrage/soldResearchLinks.mjs";
 
@@ -1317,6 +1319,7 @@ import { isMarketplaceNonRecordTitle } from "../../src/lib/arbitrage/marketplace
 export function selectResearchCandidates(candidates, {
   limit = Number.POSITIVE_INFINITY, freshDealShare = 0, uniqueAlbums = false,
   prioritizeRetailSales = false, recentlyBlocked, now = Date.now(),
+  profitHunt = false, demandFirst = false, dailySchedule = false, competitionBatch, previouslySelected, belowTarget,
 } = {}) {
   const requestedLimit = Number.isFinite(limit)
     ? Math.max(0, Math.floor(limit))
@@ -1324,9 +1327,18 @@ export function selectResearchCandidates(candidates, {
   let explorationLimit = 0;
   const economics = new Map();
   const blocked = new Set();
+  const repeats = new Set();
+  const undercut = new Set();
+  const screens = new Map();
+  const compareScreen = (a, b) => profitHunt ? compareHuntScreens(screens.get(a), screens.get(b), demandFirst) : 0;
   const ranked = candidates
     .filter(
       (candidate) =>
+        (!competitionBatch || competitionBatch.has(candidate.id)) &&
+        (!demandFirst || fastResearchSignal(candidate, now) ||
+          (dailySchedule && candidate.sourceCountry === "US" && candidate.sourceCurrency === "USD" &&
+            isHighSignalProductFind(candidate) && candidate.available !== false)) &&
+        (!profitHunt || !unavailableVariant(candidate)) &&
         retailEligibility(candidate).eligible &&
         hasResearchableRetailIdentity(candidate),
     )
@@ -1335,12 +1347,17 @@ export function selectResearchCandidates(candidates, {
       const rankedCandidate = {
         ...candidate,
         discoveryLane: demand.observed ? demand.source : "exploration",
-        researchPriority: demand.observed
+        researchPriority: demandFirst ? fastResearchSignal(candidate, now) ?? "fresh_offer" : demand.observed
           ? "observed_album_demand"
           : "unproven_exploration",
         researchDemand: demand,
       };
       if (recentlyBlocked?.(candidate)) blocked.add(rankedCandidate);
+      if (profitHunt) {
+        screens.set(rankedCandidate, huntScreen(candidate));
+        if (previouslySelected?.(candidate)) repeats.add(rankedCandidate);
+        if (belowTarget?.(candidate)) undercut.add(rankedCandidate);
+      }
       if (prioritizeRetailSales)
         economics.set(rankedCandidate, researchEconomics(candidate, now));
       return rankedCandidate;
@@ -1350,7 +1367,17 @@ export function selectResearchCandidates(candidates, {
         b = right.researchDemand;
       return (
         Number(blocked.has(left)) - Number(blocked.has(right)) ||
+        Number(undercut.has(left)) - Number(undercut.has(right)) ||
+        Number(repeats.has(left)) - Number(repeats.has(right)) ||
+        Number(left.researchPriority === "fresh_offer") - Number(right.researchPriority === "fresh_offer") ||
+        (demandFirst ? Number(left.researchPriority === "seller_restock_check") - Number(right.researchPriority === "seller_restock_check") ||
+          Math.min(12, b.recentUnits) - Math.min(12, a.recentUnits) ||
+          (left.researchPriority === "seller_restock_check"
+            ? Number(right.sourceReportedSold >= 20) - Number(left.sourceReportedSold >= 20) ||
+              (left.sourceCompetingQuantity ?? left.sourceRemainingQuantity ?? Infinity) - (right.sourceCompetingQuantity ?? right.sourceRemainingQuantity ?? Infinity)
+            : 0) : 0) ||
         (economics.get(right) ?? 0) - (economics.get(left) ?? 0) ||
+        (dailySchedule && left.researchPriority === "fresh_offer" ? compareHuntScreens(screens.get(left), screens.get(right)) : compareScreen(left, right)) ||
         (uniqueAlbums && freshDealShare > 0 ? Number(isFreshDeal(right)) - Number(isFreshDeal(left)) : 0) ||
         Number(b.observed) - Number(a.observed) ||
         Number(b.recentUnits > 0) - Number(a.recentUnits > 0) ||
@@ -1367,25 +1394,29 @@ export function selectResearchCandidates(candidates, {
     const identity = candidateSelectionIdentity(candidate, candidateSourceId(candidate));
     if (seen.has(identity)) return false;
     seen.add(identity);
-    const album = buildSoldResearchQueryVariants(candidate)[0]?.query.toLowerCase();
+    const album = (demandFirst && (watchedAlbumKey(candidate) || candidate.historySearchAlbum)) ||
+      buildSoldResearchQueryVariants(candidate)[0]?.query.toLowerCase();
     if (uniqueAlbums && album && albums.has(album)) return false;
     if (album) albums.add(album);
     return true;
   });
-  const available = unique.filter(candidate => !blocked.has(candidate));
+  const deferred = candidate => blocked.has(candidate) || repeats.has(candidate) || undercut.has(candidate) ||
+    (profitHunt && economics.get(candidate) < 0);
+  const available = unique.filter(candidate => !deferred(candidate));
   // A prior exclusion never transfers into the new cohort. Recheck it when
   // other offers cannot fill the budget or the observed offer has changed.
-  const retry = unique.filter(candidate => blocked.has(candidate))
+  const retry = demandFirst ? [] : unique.filter(deferred)
     .slice(0, Math.max(0, requestedLimit - available.length));
   const pool = [...available, ...retry];
-  const freshEvents = pool.filter(isFreshDeal)
-    .sort((a, b) => Date.parse(b.sourcePublishedAt) - Date.parse(a.sourcePublishedAt));
+  const freshEvents = pool.filter(candidate => isFreshDeal(candidate) &&
+    (!profitHunt || economics.get(candidate) >= 0))
+    .sort((a, b) => compareScreen(a, b) || Date.parse(b.sourcePublishedAt) - Date.parse(a.sourcePublishedAt));
   const eventSlots = Math.min(requestedLimit, Math.ceil(requestedLimit * Math.max(0, Math.min(1, freshDealShare))));
   const events = sourceBalanced(freshEvents, eventSlots);
   const eventIds = new Set(events.map(candidate => candidate.id));
   const remaining = pool.filter(candidate => !eventIds.has(candidate.id));
-  const observed = remaining.filter(candidate => candidate.researchDemand.observed);
-  const unproven = remaining.filter(candidate => !candidate.researchDemand.observed);
+  const observed = remaining.filter(candidate => demandFirst || candidate.researchDemand.observed);
+  const unproven = demandFirst ? [] : remaining.filter(candidate => !candidate.researchDemand.observed);
   const remainingLimit = requestedLimit - events.length;
   // Reserve half for discovery; lend unused observed-demand capacity back to
   // discovery instead of silently leaving 239 of 240 research slots unused.
@@ -1394,7 +1425,7 @@ export function selectResearchCandidates(candidates, {
   ));
   const exploration = selectLane(unproven, explorationLimit);
   const explorationCount = exploration.length + events.filter(candidate => !candidate.researchDemand.observed).length;
-  const proven = selectLane(observed, remainingLimit - exploration.length);
+  const proven = selectLane(observed, remainingLimit - exploration.length, exploration);
   // A time-bounded browser session must reach new offers in its first few
   // searches, not only after every familiar record has been researched.
   const selected = [];
@@ -1402,6 +1433,7 @@ export function selectResearchCandidates(candidates, {
     for (const candidate of [events[index], proven[index], exploration[index]]) {
       if (candidate) {
         candidate.researchOrder = selected.length;
+        if (profitHunt) candidate.researchScreen = screens.get(candidate);
         selected.push(candidate);
       }
     }
@@ -1428,17 +1460,23 @@ export function selectResearchCandidates(candidates, {
       ...diagnostics,
       researchAllocationVersion: 2,
       freshDealSelectedCount: events.length,
+      ...(profitHunt ? {
+        repeatOffersDeferred: repeats.size - selected.filter(row => repeats.has(row)).length,
+        undercutOffersDeferred: undercut.size - selected.filter(row => undercut.has(row)).length,
+        stockedSelected: selected.filter(row => screens.get(row).stocked).length,
+        identifiableSelected: selected.filter(row => screens.get(row).identifiable).length,
+      } : {}),
       previousExclusionsDeferred: blocked.size - selected.filter(row => blocked.has(row)).length,
       duplicateAlbumDeferredCount: uniqueAlbums ? ranked.length - unique.length : 0,
       observedDemandCandidateCount: ranked.filter(
         (candidate) => candidate.researchDemand.observed,
       ).length,
-      observedDemandSelectedCount: selected.length - explorationCount,
+      observedDemandSelectedCount: selected.filter(candidate => candidate.researchDemand.observed).length,
       explorationLimit,
       explorationSelectedCount: explorationCount,
       unprovenDeferredCount:
         ranked.filter((candidate) => !candidate.researchDemand.observed)
-          .length - explorationCount,
+          .length - selected.filter(row => !row.researchDemand.observed).length,
       unusedResearchCapacity: Math.max(0, requestedLimit - selected.length),
       byDiscoveryLane: selected.reduce(
         (counts, f) => (
@@ -1450,7 +1488,42 @@ export function selectResearchCandidates(candidates, {
     },
   };
 
-  function selectLane(lane, slots) {
+  function selectLane(lane, slots, otherPicks = []) {
+    if (demandFirst) return lane.slice(0, slots);
+    // Do not let round-robin source coverage or a banner replace a
+    // verifiable copy with a known loss or a more expensive unverified lead.
+    if (profitHunt) {
+      const groups = new Map();
+      for (const row of lane) {
+        const screen = screens.get(row);
+        const group = [economics.get(row), !!screen.target, screen.stocked, screen.album,
+          Math.floor(screen.target?.deliveredTarget / 5)].join("/");
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(row);
+      }
+      const picked = [];
+      for (const group of groups.values()) {
+        if (picked.length >= slots) break;
+        picked.push(...sourceBalanced(group, slots - picked.length));
+      }
+      // At three slots the observed and exploration lanes often have one
+      // pick each. Balance across those lanes too when costs are close.
+      if (slots === 1 && picked.length && otherPicks.length) {
+        const used = new Set(otherPicks.map(candidateSourceId));
+        const first = picked[0], best = screens.get(first);
+        if (used.has(candidateSourceId(first)) && best.target) {
+          const alternative = lane.find(row => {
+            const next = screens.get(row);
+            return !used.has(candidateSourceId(row)) && !deferred(row) &&
+              economics.get(row) === economics.get(first) && next.stocked === best.stocked &&
+              next.album === best.album && (!best.identifiable || next.identifiable) &&
+              next.target?.deliveredTarget <= best.target.deliveredTarget + 5;
+          });
+          if (alternative) return [alternative];
+        }
+      }
+      return picked;
+    }
     const picks = sourceBalanced(lane, slots);
     if (!prioritizeRetailSales || !picks.length) return picks;
     if (!picks.some(c => c.appliedSaleCampaignId) && economics.get(picks.at(-1)) <= 0) {

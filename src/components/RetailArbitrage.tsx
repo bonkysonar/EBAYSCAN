@@ -7,6 +7,7 @@ import {
   decisionListBlockerLabels,
 } from "../lib/arbitrage/decisionList.mjs";
 import { RetailScanStatus } from "./RetailScanStatus";
+import { currentAnnualBenchmark, MIN_SOLD_PRICE_GAP } from "../lib/arbitrage/annualDemand.mjs";
 import { AlbumPicks } from "./TopDeals";
 import { isIndividualRecordFind, replaceWithLatestFinds } from "../lib/arbitrage/individualRecords";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -636,7 +637,7 @@ export function RetailArbitrage() {
               </p>
               {queueFilter === "WORTH" && hasAuthoritativeLatest && decisionDiagnostics.products > 0 ? (
                 <div aria-label="Decision-list blockers">
-                  <p>{decisionDiagnostics.products} published products checked; {decisionDiagnostics.qualified} qualify before grouping and your filters. First blocker per excluded product:</p>
+                  <p>Checked {decisionDiagnostics.products} {decisionDiagnostics.products === 1 ? "product" : "products"}. {decisionDiagnostics.qualified} qualify before grouping and your filters.</p>
                   <ul>
                     {Object.entries(decisionDiagnostics.blockers).sort((a, b) => b[1] - a[1]).map(([reason, count]) => (
                       <li key={reason}>{count} — {decisionListBlockerLabels[reason]}</li>
@@ -1038,6 +1039,7 @@ function FindDetail({
   outcome?: RecordOutcome;
 }) {
   const ledger = find.costLedger;
+  const annual = currentAnnualBenchmark(find.soldEvidence, Date.now());
   const recommendedQuantity = recommendedTestQuantity(find);
   const recommendedOption = find.strategyOptions.find(
     (option) => option.id === find.recommendedStrategy,
@@ -1075,6 +1077,16 @@ function FindDetail({
         </div>
       </div>
 
+      <section className="arbitrage-detail-section" aria-label="Annual eBay demand">
+        <h3>Annual eBay demand</h3>
+        {annual?.averageSoldPrice ? <>
+          <p><strong>{annual.listingUnits} sold</strong> in one matching listing at an average of <strong>{money(annual.averageSoldPrice)}</strong>.</p>
+          <p>{annual.averageSoldPrice > MIN_SOLD_PRICE_GAP
+            ? `The $6 spread allows up to ${money(annual.averageSoldPrice - MIN_SOLD_PRICE_GAP)} in landed cost per copy. Fees and postage can lower your buying limit further.`
+            : "Any positive purchase price leaves less than the required $6 spread."}</p>
+        </> : <p>{annual ? `The busiest matching listing sold ${annual.maxListingUnits} copies. The minimum is 20.`
+          : "A current 365-day Seller Hub result is needed to verify a matching listing with 20 sales."}</p>}
+      </section>
       <section className="arbitrage-detail-section arbitrage-candidate-summary">
         <h3>Why this candidate surfaced</h3>
         <p>

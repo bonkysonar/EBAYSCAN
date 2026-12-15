@@ -1,4 +1,7 @@
+import { currentDailyCapture } from "./soldCaptureQuality.mjs";
 import { verifiedWindowSales, verifiedResearchWindow } from "./soldResearchWindow.mjs";
+import { normalizedGtin } from "./normalizedGtin.mjs";
+import { annualListingBenchmark } from "../../src/lib/arbitrage/annualDemand.mjs";
 import { retailEligibility, hasResearchableRetailIdentity } from "./retailIdentity.mjs";
 import { verifiedSoldItemIdentity } from "./soldItemIdentity.mjs";
 import { assessSoldCapture, researchQueryKey } from "./soldCaptureQuality.mjs";
@@ -168,19 +171,27 @@ export function bestEvidenceForEntry(
   const exactEntry = options.exactEntry === true;
   let best = null;
   const verifiedPeriods = [];
+  const annualBenchmarks = [];
+  const annualQueries = new Set(researchVariants(find).map(researchQueryKey));
+  const windowKey = (days, query) => days === 365 ? `365/${researchQueryKey(query)}` : days;
   const newestWindows = new Map();
   for (const run of entry.runs) {
     if (run.error || ["failed", "unavailable", "blocked"].includes(run.status)) continue;
     const window = verifiedResearchWindow(run, now);
     if (!window || !Array.isArray(run.rows)) continue;
     if (!assessSoldCapture(run, now).searchComplete) continue;
-    const prior = newestWindows.get(window.duration);
-    if (!prior || window.end > prior.end || (window.end === prior.end && Date.parse(run.capturedAt) > Date.parse(prior.run.capturedAt))) newestWindows.set(window.duration, { ...window, run });
+    const key = windowKey(window.duration, run.query);
+    const prior = newestWindows.get(key);
+    if (!prior || window.end > prior.end || (window.end === prior.end && Date.parse(run.capturedAt) > Date.parse(prior.run.capturedAt))) newestWindows.set(key, { ...window, run });
   }
 
   for (const run of entry.runs) {
     const metadata = verifiedResearchWindow(run, now);
-    if (metadata && newestWindows.has(metadata.duration) && newestWindows.get(metadata.duration).run !== run) continue;
+    const key = windowKey(metadata?.duration, run.query);
+    if (find.requireFastTurn && (!metadata || !exactEntry || !annualQueries.has(researchQueryKey(run.query)) ||
+        newestWindows.get(key)?.run !== run ||
+        (new URL(run.url).searchParams.get("marketplace") ?? "EBAY-US") !== "EBAY-US")) continue;
+    if (metadata && newestWindows.has(key) && newestWindows.get(key).run !== run) continue;
     const matchFind = {
       ...find,
       researchQuery: find.researchQuery || run.query,
@@ -201,9 +212,17 @@ export function bestEvidenceForEntry(
         return { ...sale, ...(identity ? { verifiedItemIdentity: identity } : {}),
           matchScore: productResearchRowMatchScore(matchFind, matchText) };
       })
-      .filter((row) => row.matchScore >= 0.68);
+      .filter((row) => find.requireFastTurn ? confidenceForScore(row.matchScore) === "high" : row.matchScore >= 0.68);
 
     const windowSales = exactEntry ? verifiedWindowSales(rows, run, now) : null;
+    if (exactEntry && metadata?.duration === 365 && newestWindows.get(key)?.run === run &&
+        annualQueries.has(researchQueryKey(run.query))) {
+      const complete = assessSoldCapture(run, now).windowVerified &&
+        (new URL(run.url).searchParams.get("marketplace") ?? "EBAY-US") === "EBAY-US" &&
+        Number(now) - Date.parse(run.capturedAt) < 6 * 3600000 && (windowSales || !rows.length);
+      const comparable = rows.filter(row => confidenceForScore(row.matchScore) === "high");
+      annualBenchmarks.push(complete ? annualListingBenchmark(comparable, metadata.observedWindow, run.capturedAt) : null);
+    }
     const datedSales = windowSales ?? (exactEntry ? datedSingleUnitSales(rows, run, now) : null);
     const aggregatePeriodDays =
       exactEntry && rows.length ? productResearchPeriodDays(run) : null;
@@ -269,6 +288,16 @@ export function bestEvidenceForEntry(
     }
   }
 
+  if (best) {
+    best.annualListingBenchmark = null;
+    if (annualBenchmarks.length && annualBenchmarks.length === annualQueries.size && annualBenchmarks.every(Boolean)) {
+      const [cheapest] = annualBenchmarks.sort((a, b) =>
+        (a.averageSoldPrice ?? Infinity) - (b.averageSoldPrice ?? Infinity) || (b.listingUnits ?? 0) - (a.listingUnits ?? 0));
+      best.annualListingBenchmark = { ...cheapest,
+        capturedAt: annualBenchmarks.map(row => row.capturedAt).sort()[0],
+        maxListingUnits: Math.max(...annualBenchmarks.map(row => row.maxListingUnits)) };
+    }
+  }
   if (best && verifiedPeriods.length) {
     const windows = {};
     for (const [field, days] of [["sales30Days",30],["sales90Days",90],["sales365Days",365]]) {
@@ -319,7 +348,8 @@ export function parseProductResearchRow(row) {
     avgPaidShipping,
     freeShippingPercent,
     avgShipping,
-    avgSoldPrice: money(row?.avgSoldPrice ?? cells[2]),
+    avgSoldPrice: (row?.currency && row.currency !== "USD") || /(?:[£€¥]|\b(?:CAD|AUD|GBP|EUR|JPY)\b|(?:C|AU)\$)/i.test(row?.avgSoldPrice ?? cells[2])
+      ? null : money(row?.avgSoldPrice ?? cells[2]),
     dateLastSold: isoDate(row?.dateLastSold ?? cells[7]),
     itemUrl: cleanText(row?.itemUrl ?? row?.href ?? row?.url),
     itemSales: money(row?.itemSales ?? cells[5]),
@@ -346,6 +376,10 @@ export function resetPressingActiveEvidence(find) {
 
 export function productResearchRowMatchScore(find, rowTitleValue) {
   const rowTitle = cleanText(rowTitleValue);
+  if (find.requireFastTurn && normalizedGtin(find.barcode)) {
+    const codes = (rowTitle.match(/\b\d{12,14}\b/g) ?? []).map(normalizedGtin).filter(Boolean);
+    if (codes.some(code => code !== normalizedGtin(find.barcode))) return 0;
+  }
   // Quantity of discs in one album is legitimate. A LOT or a list of albums
   // is not an exact single-release comparable, even when title tokens match.
   if (/\b(?:lps?|vinyl|records?|albums?)\s+lot\b|\blot\s+(?:\d+|of)\b/i.test(rowTitle)) return 0;
@@ -445,12 +479,13 @@ export function researchVariants(find) {
   return researchVariantDetails(find).map((variant) => variant.query);
 }
 
-export function researchCheckpointComplete(planEntry, entry, now = new Date()) {
+export function researchCheckpointComplete(planEntry, entry, now = new Date(), firstWindowDays = 90) {
   const successful = new Set(
     (entry?.runs ?? [])
       .filter((run) => {
         const quality = assessSoldCapture(run, now);
-        return quality.searchComplete && quality.periodDays === 90;
+        return quality.searchComplete && quality.periodDays === firstWindowDays &&
+          (firstWindowDays !== 365 || currentDailyCapture(run, now));
       })
       .map((run) => researchQueryKey(run.query)),
   );
@@ -828,7 +863,7 @@ function wholeNumber(value) {
       .replace(/,/g, "")
       .trim(),
   );
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
 function isoDate(value) {

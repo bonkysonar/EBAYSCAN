@@ -268,9 +268,14 @@ function validateProductEvidence(page) {
       .replace(/[^a-z0-9]+/g, " ")
       .trim();
   const product = new URL(page.url);
+  const targetVinyl = page.sourceId === "target" && host(product) === "target.com" &&
+    /^\/p\/[\w-]+\/-\/A-\d+\/?$/.test(product.pathname) &&
+    evidence.currency === "USD" && /\bvinyl\b/.test(text) &&
+    text.match(/\$\d+\.\d{2}(?!\d)/)?.[0] === "$" + Number(evidence.price).toFixed(2) &&
+    !/disabled|pre[ -]?order|back[ -]?order|unavailable|\$\d+\.\d{2}\s*[-–]\s*\$/.test(text);
   if (
     page.outcome !== "available" ||
-    !/\/(?:products|[a-z]{2}-[a-z]{2}\/product)\//.test(product.pathname) ||
+    !(targetVinyl || /\/(?:products|[a-z]{2}-[a-z]{2}\/product)\//.test(product.pathname)) ||
     !evidence.artist ||
     !evidence.title ||
     !normalized(identityText).includes(normalized(evidence.artist)) ||
@@ -324,6 +329,17 @@ function validateProductEvidence(page) {
   };
 }
 
+// A mixed UK/US retailer must not lose US clearance leads. Both the
+// selected storefront and the individual product must be on the US route.
+function observedStorefront(page, productUrl, currency) {
+  if (page.sourceId !== "rough-trade" || currency !== "USD" ||
+      !/^United States\s*\|\s*USD$/i.test(page.currencyEvidence?.trim() ?? "") ||
+      !page.visibleText?.includes(page.currencyEvidence)) return {};
+  const matches = [page.url, productUrl].every(value =>
+    /^https:\/\/(?:www\.)?roughtrade\.com\/en-us\//i.test(value));
+  return matches ? { observedStorefrontCountry: "US" } : {};
+}
+
 export function browserProductCandidates(pages, source, stableId) {
   const products = pages
     .filter((page) => page.sourceId === source.id && page.productEvidence && !page.retailerOfferEvidence)
@@ -343,6 +359,7 @@ export function browserProductCandidates(pages, source, stableId) {
         condition: "new/sealed",
         available: true,
         purchasePrice: evidence.price,
+        ...observedStorefront(page, page.url, evidence.currency),
         sourceOriginalPrice: evidence.originalPrice,
         sourceDiscountPercent:
           evidence.originalPrice > evidence.price
@@ -391,6 +408,7 @@ export function browserProductCandidates(pages, source, stableId) {
           condition: "new/sealed",
           available: card.available,
           purchasePrice: card.price,
+          ...observedStorefront(page, card.url, card.currency),
           sourceCurrency: card.currency,
           capturedAt: page.capturedAt,
           retailObservedAt: page.capturedAt,

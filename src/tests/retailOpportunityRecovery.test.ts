@@ -4,6 +4,7 @@ import { consideration, decisionListDiagnostics } from "../lib/arbitrage/decisio
 import { shopifyIdentity } from "../../scripts/lib/retailIdentity.mjs";
 import { buildSoldResearchQueryVariants } from "../lib/arbitrage/soldResearchLinks.mjs";
 import { selectResearchCandidates } from "../../scripts/lib/candidatePipeline.mjs";
+import { annualEvidence } from "./annualDemandFixture";
 
 const at = "2026-09-30T12:00:00Z";
 const record = (): any => ({
@@ -31,9 +32,7 @@ describe("opportunity recovery without weaker purchase evidence", () => {
     expect(result.decision).not.toBe("BUY");
     expect(result.soldUnits90Days).toBe(1);
     expect(result.salesPerMonth).toBeCloseTo(1 / 3, 2);
-    expect(consideration(result, Date.parse(at))).toMatchObject({qualifies: true, remainingChecks: [
-      "Confirm recent sales pace; aggregate research does not establish turnover.",
-    ]});
+    expect(consideration(result, Date.parse(at))).toMatchObject({ qualifies: false, exclusionReason: "annual_benchmark_needed" });
     for (const evidence of [
       {...input.soldEvidence, observedWindows: undefined},
       {...input.soldEvidence, unitsSold365Days: 4}, // Overlapping windows cannot be added.
@@ -46,7 +45,7 @@ describe("opportunity recovery without weaker purchase evidence", () => {
     }
     const unverifiedPurchase = {...result, gates: {...result.gates, purchaseOffer: false}};
     expect(consideration(unverifiedPurchase, Date.parse(at))).toMatchObject({
-      qualifies: false, exclusionReason: "multiple_remaining_checks",
+      qualifies: false, exclusionReason: "annual_benchmark_needed",
     });
   });
 
@@ -54,11 +53,11 @@ describe("opportunity recovery without weaker purchase evidence", () => {
     const input = record(); input.activeEvidence.exactMatchedListingCount = 9;
     const result = evaluateOpportunity(input, {}, at);
     expect(result.estimatedDaysToSell).toBe(150);
-    expect(result.recommendedStrategy).toBe("high_margin");
+    expect(result.recommendedStrategy).toBeNull();
     expect(result.decision).toBe("REVIEW");
-    expect(result.reasonCodes).toContain("TEST_ONE_OPTION");
+    expect(result.reasonCodes).toContain("ANNUAL_LISTING_RESEARCH_NEEDED");
     expect(result.soldUnits365Days).toBeNull();
-    expect(consideration(result, Date.parse(at)).qualifies).toBe(true);
+    expect(consideration(result, Date.parse(at)).qualifies).toBe(false);
     const sparse = record(); sparse.soldEvidence.unitsSold90Days = 1;
     expect(evaluateOpportunity(sparse, {}, at).decision).not.toBe("BUY");
     const aggregate = record(); aggregate.soldEvidence.velocityEvidence = "aggregate_only";
@@ -79,6 +78,8 @@ describe("opportunity recovery without weaker purchase evidence", () => {
 
   it("reconciles every excluded product to one blocker, including profitable sparse-demand offers", () => {
     const good = record(); good.activeEvidence.exactMatchedListingCount = 1;
+    good.costs = { inboundShipping: 0 };
+    Object.assign(good.soldEvidence, annualEvidence(at, 60));
     const thin = {...good, id:"thin", purchasePrice:60};
     const unknown = {...good, id:"unknown", soldEvidence:undefined, conservativeResalePrice:undefined};
     const stale = {...good, id:"stale", capturedAt:"2026-09-20T00:00:00Z"};

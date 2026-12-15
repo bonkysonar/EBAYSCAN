@@ -5,6 +5,14 @@ const release={id:1,artist:'Example',title:'Open Sky',sku:'SKU1',format:'LP',sta
 const offer={sku:'SKU1',description:'LP',price:'30',priceCurrency:'USD',availability:'https://schema.org/InStock',url};
 const html=(r=release,offers=[offer])=>`<script type="application/ld+json">${JSON.stringify({'@graph':[{'@type':'Product',brand:'Example',name:'Open Sky',offers}]})}</script><script>data: ${JSON.stringify({releases:[r]})}, selected:1</script>`;
 describe('Domino purchase controls and structured offers',()=>{
+  it('reads the wrapped controls and still requires a matching product offer and price',()=>{
+    const wrapped = row => html().split('<script>data:')[0] +
+      "<script>window.dominoReleasePage = JSON.parse('" +
+      JSON.stringify({data:{releases:[row]}}).replaceAll('"','\\u0022') + "');</script>";
+    expect(parseDominoVinyl(wrapped(release),url)).toMatchObject([{currentPrice:30,currency:'USD'}]);
+    expect(parseDominoVinyl(wrapped({...release,ga_data:{currency:'USD'}}),url)).toEqual([]);
+    expect(parseDominoVinyl(wrapped({...release,sku:'DIFFERENT'}),url)).toEqual([]);
+  });
   it('joins exact format, price, currency and availability',()=>{
     const items=parseDominoVinyl(html(release,[offer,{...offer,price:'9',description:'Download'}, {...offer,price:'25',priceCurrency:'GBP'}]),url);
     expect(items).toHaveLength(1);
