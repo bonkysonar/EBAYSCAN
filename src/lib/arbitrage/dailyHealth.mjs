@@ -29,7 +29,10 @@ export function dailyHealth(attempt, report, now = Date.now()) {
   const current = pacificDay(attempt?.startedAt) === day;
   const delivered = current && matchedReport(attempt, report, day);
   const research = current ? attempt.researchProgress : null;
-  const complete = delivered && completeResearch(research, attempt.researchQueue) &&
+  const backupSlot = current && [1,2,3].includes(attempt.backupSlot) ? attempt.backupSlot : null;
+  const backup = delivered ? report.backupResearch : null;
+  const reconciled = !backupSlot && !backup || (backupSlot && backup?.slot === backupSlot && backup.outcome === "blocked_unpriced");
+  const complete = delivered && reconciled && completeResearch(research, attempt.researchQueue) &&
     completeResearch(report.latestUpdateResearchProgress ?? report.researchProgress,
       report.latestUpdateResearchQueue ?? report.researchQueue);
   const age = Number(now) - Date.parse(attempt?.updatedAt);
@@ -41,6 +44,7 @@ export function dailyHealth(attempt, report, now = Date.now()) {
     : clock >= "08:15" ? "overdue"
     : !(age >= -300000 && age < 300000) ? "stalled" : "running";
   return { day, trialDay: trialDay(day), status, current, completed: research?.completed ?? 0,
+    ...(backupSlot ? { backupSlot, blockedLabel: reconciled && typeof backup?.label === "string" ? backup.label.slice(0,150) : null } : {}),
     attempts: current ? attempt.attempt ?? 0 : 0, lastPublication: report?.publication?.publishedAt ?? null,
     lastAcquisition: report?.createdAt ?? null, updatedAt: current ? attempt.updatedAt : null,
     lastAttempt: current ? attempt.startedAt : null,

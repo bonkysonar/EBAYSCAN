@@ -67,6 +67,11 @@ describe("morning service and independent readback", () => {
       independentReadback:{result:"matched"}, hostedStatus:{recorded:true}, localPublication:{recorded:true}, watchdog:{recorded:true} };
     const score = (change = {}) => scoreTrial({"2026-12-16":{...row,...change}},Date.parse("2027-01-15T16:00:00Z"));
     expect(score()).toMatchObject({passed:1, elapsed:30, missing:29, evaluatedReports:1, buys:0});
+    const replacement = {substitution:{slot:2,album:"d"},activeManifest:{albums:["a","d","c"]}};
+    expect(score(replacement)).toMatchObject({passed:1,backupsUsed:1,verifiedWithBackup:1,slots:3});
+    for (const change of [{activeManifest:null},{activeManifest:{albums:["a","d","b"]}},
+      {independentReadback:null},{assisted:true},{progress:{...progress,completed:2}}])
+      expect(score({...replacement,...change})).toMatchObject({backupsUsed:1,verifiedWithBackup:0,passed:0});
     expect(score({assisted:true}).passed).toBe(0);
     expect(score({independentReadback:null}).passed).toBe(0);
     expect(trialDay("2027-01-14")).toBe(30);

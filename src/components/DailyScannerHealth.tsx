@@ -35,6 +35,8 @@ export function DailyScannerHealth() {
   return <section className="daily-scanner-health" data-tone={tone} aria-label="Daily scanner" role="status">
     <strong>{health.day} · {copy[health.status]}</strong>
     {health.current && <span>Attempt {health.attempts} of 3 · {health.completed}/3 album searches complete</span>}
+    {health.backupSlot && <span>{health.blockedLabel || "Original album #" + health.backupSlot} was blocked and remains unpriced.{" "}
+      {health.verified || health.status === "late" ? "One backup completed the three reviews." : "One backup selected."}</span>}
     {health.trialDay > 0 && <span>Trial day {health.trialDay} of 30</span>}
     <small>Last publication {pt(health.lastPublication)} · Observed {pt(health.lastAcquisition)}
       {health.updatedAt && " · Worker update " + pt(health.updatedAt)}</small>

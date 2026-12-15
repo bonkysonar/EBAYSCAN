@@ -29,7 +29,7 @@ export function redactSensitivePublicationData(value) {
       return redactSensitivePublicationData(publicHuntSource(value));
     return Object.fromEntries(
       Object.entries(value).flatMap(([key, nestedValue]) =>
-        ["shippingDestinationPostalCode", "historySearchAlbum", "shadowReserves"].includes(key)
+        ["shippingDestinationPostalCode", "historySearchAlbum", "shadowReserves", "replacedOfferId"].includes(key)
           ? []
           : [[key, redactSensitivePublicationData(nestedValue)]],
       ),

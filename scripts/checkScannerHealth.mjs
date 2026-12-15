@@ -18,7 +18,8 @@ async function get(path) {
 const [status, latest, hosted] = await Promise.all([get("operations"), get("latest"), get("operations?action=health")]);
 const check = dailyHealth(status, latest.payload, now);
 console.log(JSON.stringify(check));
-if (hosted.day !== check.day || hosted.status !== check.status || hosted.verified !== check.verified)
+if (hosted.day !== check.day || hosted.status !== check.status || hosted.verified !== check.verified ||
+    hosted.backupSlot !== check.backupSlot || hosted.blockedLabel !== check.blockedLabel)
   throw Error("The public monitor and report disagree");
 if (process.argv.includes("--probe") && !scheduled) process.exit(0);
 if (!check.verified && !(process.argv.includes("--start") && check.current &&

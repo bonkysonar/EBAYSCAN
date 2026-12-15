@@ -576,6 +576,7 @@ export type ArbitrageImportPayload = {
     freshDealSelected: number;
     limit: number | null;
   };
+  backupResearch?: { slot: 1 | 2 | 3; outcome: "blocked_unpriced"; label?: string };
   latestUpdateResearchProgress?: ArbitrageResearchProgress;
   latestUpdateResearchQueue?: ArbitrageResearchQueue;
   researchQueue?: ArbitrageResearchQueue;

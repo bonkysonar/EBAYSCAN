@@ -1,3 +1,4 @@
+import { assertBackupFinal, checkBackupSelection, chooseBackup, installBackup } from "./lib/dailyBackup.mjs";
 import { dailyMetrics, digest, frozenSelection, missingReceipts, recordBlockedTask, recoveryPlan } from "./lib/dailyRecovery.mjs";
 import { admittedSourceIds, researchProgress } from "./lib/retailWorkflowState.mjs";
 import { verifyRelease, runProbes } from "./lib/workerPreflight.mjs";
@@ -109,10 +110,13 @@ function move(attempt, stage) {
 
 function captureProgress(context) {
   const draft = load(context.draftPath);
+  checkBackupSelection(state, draft);
   const manifest = frozenSelection(draft);
-  if (state.manifest && (manifest.runId !== state.manifest.runId ||
-      digest(manifest.selection) !== digest(state.manifest.selection) ||
-      manifest.sources !== state.manifest.sources)) throw Error("Daily acquisition identity conflict");
+  const expected = state.activeManifest ?? (state.substitution ? null : state.manifest);
+  if ((expected && (manifest.runId !== expected.runId ||
+      digest(manifest.selection) !== digest(expected.selection))) ||
+      (state.manifest && manifest.sources !== state.manifest.sources)) throw Error("Daily acquisition identity conflict");
+  if (state.substitution) state.activeManifest = manifest;
   if (!state.manifest) {
     state.manifest = manifest;
     state.acquisitionHash = digest(draft);
@@ -175,6 +179,7 @@ async function run() {
         const endWrite = beginResearchWrite();
         try {
           const repaired = repairRetailCheckpoint(context);
+          if (state.substitution) installBackup(state, context);
           if (repaired) { attempt.repairs = [...(attempt.repairs ?? []), repaired]; save(); }
         } finally { endWrite(); }
       }
@@ -183,7 +188,24 @@ async function run() {
       if (!context?.planPath) throw Error("Workflow did not produce its daily research plan");
       state.runId = context.runId;
       move(attempt, "research");
-      const { next, remaining, blocked, retryLater } = captureProgress(context);
+      let work = captureProgress(context);
+      const session = readResearchSession(cwd);
+      const decision = session?.ownerThreadId === owner && session.phase === "research" &&
+        session.workflowRunId === context.runId && !session.blockerCode &&
+        chooseBackup(state, work.draft, work.plan);
+      if (decision) {
+        live();
+        const endWrite = beginResearchWrite();
+        try {
+          state.substitution = decision;
+          save(); // Commit the one permitted replacement before updating any artifact.
+          installBackup(state, context);
+        } finally { endWrite(); }
+        await workflow("--resume=" + context.contextPath, attempt.deadline);
+        context = contextForDay();
+        work = captureProgress(context);
+      }
+      const { next, remaining, blocked, retryLater } = work;
       if (!state.updated) throw Error("No verified source coverage");
       try { assertResearchReady(state.progress, state.queue); } catch {
         return { action: "research", next, remaining, blocked, retryLater, attempt: attempt.number, deadline: attempt.deadline, priorFailure: attempt.priorFailure,
@@ -196,8 +218,10 @@ async function run() {
     state.runId = context.runId;
     move(attempt, "publication");
     const final = load(context.finalPath);
-    state.manifest ??= frozenSelection(load(context.draftPath));
-    state.metrics = dailyMetrics(final, state.manifest);
+    const draft = load(context.draftPath);
+    assertBackupFinal(state, draft, final);
+    state.manifest ??= frozenSelection(draft);
+    state.metrics = dailyMetrics(final, state.activeManifest ?? state.manifest);
     state.progress = final.researchProgress;
     state.queue = final.researchQueue;
     state.updated = context.updatedSourceCount;
@@ -331,6 +355,7 @@ async function syncHostedStatus() {
     const previous = await read();
     if (state.proof && previous.runId === runId && previous.startedAt === startedAt &&
         previous.status === status && previous.attempt === attempt.number &&
+        previous.backupSlot === state.substitution?.slot &&
         previous.proof?.inputHash === state.proof.inputHash && previous.proof.payloadHash === state.proof.payloadHash &&
         previous.proof.publishedAt === state.proof.publishedAt && !!previous.recheckPending === !!state.recheckPending) {
       state.hostedStatus = { recorded: true, key };
@@ -338,11 +363,13 @@ async function syncHostedStatus() {
     else {
       await publicationRequest("/api/arbitrage/operations", { method: "POST", body: {
         runId, status, mode: "refresh", startedAt, attempt: attempt.number, proof: state.proof,
+        backupSlot: state.substitution?.slot,
         recheckPending: !!state.recheckPending, sourceCount: state.coverage?.sources ?? state.manifest?.requested?.length,
         updatedSourceCount: state.updated, researchProgress: state.progress, researchQueue: state.queue } });
       const result = await read();
       state.hostedStatus = { key, recorded: result.runId === runId && result.status === status &&
         result.startedAt === startedAt && result.attempt === attempt.number &&
+        result.backupSlot === state.substitution?.slot &&
         (!state.proof || result.proof?.payloadHash === state.proof.payloadHash) };
     }
   } catch (error) { state.hostedStatus = { recorded: false, reason: failureCode(error, "status") }; }
@@ -379,12 +406,16 @@ async function work() {
     const { plan, draft } = captureProgress(context);
     const result = recordBlockedTask(state, plan, draft, load(path), readResearchSession(cwd), owner);
     save();
+    // Reimport any saved pages before changing a selection. If there is no
+    // eligible reserve the original obligations stay open, with no new attempt.
+    if (state.blocks.at(-1).isolated && !state.substitution && !result.next) return run();
     return { action: "research", ...result, deadline: live().deadline, planPath: context.planPath };
   }
   if (action === "fail") {
     if (["capture_incomplete", "edition_unresolved"].includes(args.code)) {
       live();
-      const { next, blocked, retryLater } = captureProgress(contextForDay());
+      const { next, blocked, retryLater, draft, plan } = captureProgress(contextForDay());
+      if (chooseBackup(state, draft, plan) && readResearchSession(cwd)?.phase === "research") return run();
       if (next) return { action: "research", next, reason: "independent_work_remaining" };
       if (!blocked && !retryLater) throw Error("Resume the owned workflow and verify its research plan");
     }
@@ -432,7 +463,7 @@ async function work() {
 
 try {
   const outcome = await work();
-  if (["run", "repair", "fail"].includes(action) && outcome.action !== "research") {
+  if (["run", "repair", "fail", "block"].includes(action) && outcome.action !== "research") {
     // A release failure never erases an already persisted publication or incident.
     try { releaseOwnResearch(); } catch { outcome.cleanupPending = true; }
   }
@@ -445,5 +476,7 @@ try {
     outcome.repairWorkerRecorded = recordRepairCheck(outcome);
     outcome.outstandingDays = outstandingDays();
   }
+  if (state.substitution && !["status","alerts","preflight"].includes(action))
+    outcome.backup = { originalSlot:state.substitution.slot, originalOutcome:"blocked_unpriced", limit:1 };
   console.log(JSON.stringify(outcome));
 } finally { process.removeListener("exit", release); release(); }

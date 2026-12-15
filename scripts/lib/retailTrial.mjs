@@ -16,16 +16,22 @@ export function scoreTrial(states, now = Date.now()) {
       state.hostedStatus?.recorded && !state.hostedStatus.superseded && !state.recheckPending &&
       state.localPublication?.recorded;
     const assisted = !!state?.attempts?.some(a => !a.scheduled || !/^[a-f0-9]{40}$/.test(a.release)) || !!state?.assisted;
-    const full = !!verified && state.metrics?.full && completeResearch(state.progress, state.queue);
+    const backup = state?.substitution;
+    const active = state?.activeManifest ?? state?.manifest;
+    const correctSelection = !backup || ([1,2,3].includes(backup.slot) && active?.albums?.length === 3 &&
+      new Set(active.albums).size === 3 && !state.manifest?.albums?.includes(backup.album) &&
+      active.albums.every((album,i) => album === (i === backup.slot-1 ? backup.album : state.manifest?.albums?.[i])));
+    const full = !!verified && correctSelection && state.metrics?.full && completeResearch(state.progress, state.queue);
     const counted = !!full && !assisted && onTime(proof.publishedAt, day);
     const outcome = !state ? "missing" : !proof ? state.alert ? "failed" : "unconfirmed" :
       !verified ? "unconfirmed" : !full ? "partial" : assisted ? "assisted" : counted ? "passed" : "late";
-    for (const album of state?.manifest?.albums ?? []) {
+    for (const album of active?.albums ?? []) {
       slots++;
       if (albums.has(album)) repeats++;
       albums.add(album);
     }
-    days.push({ day, outcome, attempts: state?.attempts.length ?? 0,
+    days.push({ day, outcome, backupSlot:state?.substitution?.slot ?? null,
+      originalOutcome:state?.substitution ? "blocked_unpriced" : null, attempts: state?.attempts.length ?? 0,
       receiptGap: !state || missingReceipts(state) || !state.watchdog?.recorded,
       email: state?.alert?.status ?? "none", blocked: state?.blocks?.length ?? 0,
       completed: state?.progress?.completed ?? 0, publishedAt: proof?.publishedAt ?? null,
@@ -38,6 +44,8 @@ export function scoreTrial(states, now = Date.now()) {
   return { start: TRIAL_START, end: TRIAL_END, expected: 30, target: 29, elapsed: days.length, passed,
     missing: days.filter(row => row.outcome === "missing").length,
     receiptGaps: days.filter(row => row.receiptGap).length,
+    backupsUsed: days.filter(row => row.backupSlot).length,
+    verifiedWithBackup: days.filter(row => row.backupSlot && row.outcome === "passed").length,
     uniqueAlbums: albums.size, slots, repeats, priced: sum("priced"), costVerified: sum("costVerified"),
     buys: sum("buys"), evaluatedReports: days.filter(row => row.buys !== null).length, days };
 }
