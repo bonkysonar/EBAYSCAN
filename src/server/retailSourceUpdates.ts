@@ -102,6 +102,8 @@ export function mergeVerifiedSourceUpdates(
       freshProduct(f) &&
       retailEligibility(f).eligible,
   );
+  if (incoming.backupResearch && newProducts.length !== 3)
+    throw error("The backup report must retain all three current eligible products.");
   if (!products.size && !sales.size)
     throw error(
       "No independently verified source updates. The scan attempt can still be recorded.",

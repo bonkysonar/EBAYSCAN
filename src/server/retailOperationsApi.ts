@@ -129,6 +129,7 @@ export async function retailOperations(
     : null;
   const value = {
     version: 1,
+    ...([1,2,3].includes(Number(input.backupSlot)) ? { backupSlot: Number(input.backupSlot) } : {}),
     ...(input.attempt ? { attempt: Math.min(3, bounded(input.attempt)), proof, recheckPending: input.recheckPending === true } : {}),
     runId: input.runId,
     status: input.status,

@@ -27,6 +27,19 @@ describe("arbitrage finds publication", () => {
     expect(() => assertFinalArbitragePayload(finalPayload({ finds: [productFind({ capturedAt })] }))).toThrow("capturedAt must be an ISO timestamp");
   });
 
+  it("accepts only a complete backup report with three distinct products and a bounded public notice", () => {
+    const backupResearch = {slot:2,outcome:"blocked_unpriced",label:"Example — Blocked"};
+    const finds = ["first","second","third"].map(id => productFind({id,title:id,requireFastTurn:true}));
+    const payload = finalPayload({backupResearch,finds,
+      researchProgress:{planned:3,completed:3,complete:true,noRows:1,validated:2},
+      researchQueue:{offers:3,distinctQueries:3,tasks:3,reused:3}});
+    expect(assertFinalArbitragePayload(payload).backupResearch).toEqual(backupResearch);
+    for (const change of [{backupResearch:null},{backupResearch:{...backupResearch,slot:4}},
+      {backupResearch:{...backupResearch,price:25}}, {researchProgress:{}}, {researchExclusions:[{}]},
+      {finds:finds.slice(1)},{finds:[finds[0],finds[0],finds[2]]},{finds:[finds[0],finds[1],productFind()]}])
+      expect(()=>assertFinalArbitragePayload({...payload,...change})).toThrow("A backup requires");
+  });
+
   beforeEach(() => {
     workspace = mkdtempSync(join(tmpdir(), "record-scanner-arbitrage-"));
     process.env.ARBITRAGE_UPLOAD_TOKEN = "test-upload-token";

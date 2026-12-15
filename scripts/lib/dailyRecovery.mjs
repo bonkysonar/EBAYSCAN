@@ -17,7 +17,11 @@ export function frozenSelection(draft) {
     expiresAt: new Date(Date.parse(draft.createdAt) + day / 4).toISOString(),
     scanner: draft.runManifest?.scannerVersion, requested: draft.runManifest?.requestedSourceIds,
     selection: rows.map(candidateIdentity), albums: rows.map(albumKey),
-    reserves: (draft.shadowReserves ?? []).map(digest), sources: digest(draft.sourceReports),
+    reserves: (draft.shadowReserves ?? []).map(digest),
+    reserveHashes: (draft.shadowReserves ?? []).map(id => {
+      const row = draft.discoveryCandidates?.find(candidate => candidate.id === id);
+      return row ? digest(row) : null;
+    }), sources: digest(draft.sourceReports),
     discovered: draft.discoveryCandidates?.length ?? 0,
     competition: draft.profitHunt?.competition?.status ?? "not_run" };
 }
@@ -62,6 +66,7 @@ export function recordBlockedTask(state, plan, draft, diagnostic, session, owner
   if (!offers.length) throw Error("Foreign task identity");
   const row = { id: next.id, attempt: attempt.number, offers, reason: diagnostic.reason,
     observedAt: diagnostic.observedAt, evidence: digest(diagnostic), policy,
+    isolated: diagnostic.scope === "single_offer" && diagnostic.serviceHealthy === true,
     probeAfter: new Date(now + 7 * day).toISOString() };
   (state.blocks ??= []).push(row);
   return recoveryPlan(plan, state);

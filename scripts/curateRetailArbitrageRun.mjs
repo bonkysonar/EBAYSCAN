@@ -182,6 +182,7 @@ const finalPayload = {
   createdAt: scanCreatedAt,
   researchCandidates: undefined,
   shadowReserves: undefined,
+  replacedOfferId: undefined,
   sourceReports: payload.profitHunt ? payload.sourceReports.map(publicHuntSource) : payload.sourceReports,
   profitHunt: undefined,
   discoveryCandidates: undefined,

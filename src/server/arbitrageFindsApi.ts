@@ -1,3 +1,4 @@
+import { completeResearch } from "../lib/arbitrage/dailyHealth.mjs";
 import { selectDecisionList } from "../lib/arbitrage/decisionList.mjs";
 import { feedbackReceipt } from "./retailOperationsApi.js";
 import { mergeVerifiedSourceUpdates } from "./retailSourceUpdates.js";
@@ -525,6 +526,21 @@ export function assertFinalArbitragePayload(
     assertRetailerBrowserOfferSupported(find, `finds[${index}]`);
     assertBuyDecisionSupported(find, `finds[${index}]`);
   });
+  if (candidate.backupResearch !== undefined) {
+    const notice = candidate.backupResearch as Record<string, unknown> | null;
+    const products = candidate.finds.filter(row => row.opportunityType !== "sitewide_sale");
+    if (!notice || ![1, 2, 3].some(slot => slot === notice.slot) || notice.outcome !== "blocked_unpriced" ||
+        Object.keys(notice).some(key => !["slot", "outcome", "label"].includes(key)) ||
+        (notice.label !== undefined && (typeof notice.label !== "string" || notice.label.length > 150 ||
+          !notice.label.trim() || /[\r\n\t]/.test(notice.label))) ||
+        !completeResearch(candidate.researchProgress, candidate.researchQueue) ||
+        (candidate.researchExclusions !== undefined &&
+          (!Array.isArray(candidate.researchExclusions) || candidate.researchExclusions.length > 0)) ||
+        products.length !== 3 || new Set(products.map(row => row.id)).size !== 3 ||
+        products.some(row => row.requireFastTurn !== true)) {
+      throw httpError(422, "A backup requires an unpriced original and three complete daily reviews.");
+    }
+  }
   assertOptionalArray(candidate.saleEvents, "saleEvents");
   assertOptionalArray(candidate.saleObservations, "saleObservations");
   assertOptionalArray(candidate.sourceReports, "sourceReports");

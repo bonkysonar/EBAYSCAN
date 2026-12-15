@@ -21,7 +21,9 @@ export function previousOfferCheck(drafts, now) {
   for (const draft of drafts) {
     const age = Date.parse(now) - Date.parse(draft.createdAt);
     if (draft.phase !== "scan" || !(age >= 0 && age < 7 * DAY)) continue;
-    for (const item of draft.researchCandidates ?? []) {
+    const blocked = draft.replacedOfferId && draft.discoveryCandidates?.find(row => row.id === draft.replacedOfferId);
+    const considered = blocked ? [...draft.researchCandidates,blocked] : draft.researchCandidates;
+    for (const item of considered ?? []) {
       if (item.sourceId === "ebay-purchase" && age >= DAY / 4) continue;
       if (!Number.isFinite(item.purchasePrice) || item.purchasePrice <= 0) continue;
       const key = offerKey(item);
