@@ -1,5 +1,7 @@
 const DAY = 86400000;
 const clean = value => String(value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+const listingUrl = row => String(row.itemUrl ?? row.href ?? row.url ?? "");
+const listingId = url => url.match(/^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/]+\/)?(\d{9,15})(?:[/?#]|$)/)?.[1];
 
 // Seller Hub retains older sales after their listing links disappear. Only an
 // explicitly observed, complete annual table may use its displayed row instead.
@@ -7,8 +9,8 @@ const clean = value => String(value ?? "").normalize("NFKC").replace(/\s+/g, " "
 export function observedSoldRowIdentities(run, window) {
   const rows = Array.isArray(run.rows) ? run.rows : [];
   const identities = rows.map(row => {
-    const url = String(row.itemUrl ?? row.href ?? row.url ?? "");
-    const id = url.match(/^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/]+\/)?(\d{9,15})(?:[/?#]|$)/)?.[1];
+    const url = listingUrl(row);
+    const id = listingId(url);
     if (id) return `item:${id}`;
     const cells = row.cells;
     const date = Date.parse(row.dateLastSold ?? cells?.[7]);
@@ -67,10 +69,14 @@ export function confirmedSamePageRedactions(run, window, now) {
   } catch { return false; }
   if (JSON.stringify(run.rows.slice(offset, offset + check.rows.length)) !== JSON.stringify(check.rows)) return false;
   const { signatures, counts } = rowSignatures(run.rows);
+  // Different listings may show identical cells. Fully linked groups are
+  // checked by listing ID below. A mixed linked/linkless group still fails.
+  const ambiguous = new Set(signatures.filter((key, i) =>
+    counts.get(key) > 1 && !listingId(listingUrl(run.rows[i]))));
   const repeats = new Map(), others = [];
   for (const [index, row] of run.rows.entries()) {
     const key = signatures[index];
-    if (counts.get(key) === 1) {
+    if (!ambiguous.has(key)) {
       others.push(row);
       continue;
     }

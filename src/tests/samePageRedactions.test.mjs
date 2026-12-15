@@ -30,6 +30,17 @@ it("accepts a confirmed same-page ambiguity for collection only, never for price
   expect(result).toMatchObject({rows:[],status:"no_rows",annualListingBenchmark:null,sales365Days:null});
 });
 
+it("distinguishes coincident displayed values by actual listing ID outside the rechecked page",()=>{
+  const page = sample();
+  page.rows[11].cells = [...page.rows[10].cells];
+  expect(assessSoldCapture(page,now)).toMatchObject({status:"collected_unpriced",windowVerified:false});
+  page.rows[11].itemUrl = page.rows[10].itemUrl + "?ref=other";
+  expect(assessSoldCapture(page,now).searchComplete).toBe(false);
+  delete page.rows[11].itemUrl;
+  page.rows[11].listingLinkUnavailable = true;
+  expect(assessSoldCapture(page,now).searchComplete).toBe(false);
+});
+
 it("still blocks mismatched or partial rechecks, different pages, real link duplicates and bad filters",()=>{
   for (const mutate of [
     p=>delete p.recheckedPage,
