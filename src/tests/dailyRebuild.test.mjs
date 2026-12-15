@@ -1,3 +1,4 @@
+import { publicHuntSource, redactSensitivePublicationData } from "../../scripts/lib/retailPublicationIdentity.mjs";
 import { describe, it, expect, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -129,4 +130,15 @@ describe("bounded, task-specific recovery", () => {
       expect(sources.filter(id=>!ids.has(id))).toEqual([]);
     }
   });
+});
+
+it("keeps history-derived terms, provider messages and search URLs out of published coverage", () => {
+  const report = {id:"ebay-purchase", candidateCount:4, catalogUrl:"https://www.ebay.com",
+    preferredUrl:"https://api.ebay.com/?q=private", resolvedUrls:["private"], pageErrors:[{error:"private",httpStatus:429}],
+    adapterStats:{browseApi:{laneReports:[{id:"album-4",query:"private"}],requestsMade:7,errors:["private"]}}};
+  for (const safe of [publicHuntSource(report),redactSensitivePublicationData(report)]) {
+    expect(JSON.stringify(safe)).not.toContain("private");
+    expect(safe).toMatchObject({candidateCount:4,pageErrors:[{httpStatus:429}],adapterStats:{browseApi:{requestsMade:7}}});
+  }
+  expect(report.adapterStats.browseApi.laneReports[0].query).toBe("private");
 });

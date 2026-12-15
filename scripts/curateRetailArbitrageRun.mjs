@@ -1,3 +1,4 @@
+import { publicHuntSource } from "./lib/retailPublicationIdentity.mjs";
 import { researchSelection } from "./lib/researchExclusions.mjs";
 import { createMarketplaceAlbumDemandIndex } from "./lib/marketplaceAlbumDemand.mjs";
 import { beginResearchWrite } from "./lib/retailResearchSession.mjs";
@@ -181,13 +182,14 @@ const finalPayload = {
   createdAt: scanCreatedAt,
   researchCandidates: undefined,
   shadowReserves: undefined,
+  sourceReports: payload.profitHunt ? payload.sourceReports.map(publicHuntSource) : payload.sourceReports,
   profitHunt: undefined,
   discoveryCandidates: undefined,
   funnel,
   curatedAt,
   evaluatedAt: curatedAt,
   finds: payload.profitHunt ? finds.map(({ historySearchAlbum, researchDemand, researchPriority,
-    sellerHistoryMatch, researchScreen, ...published }) => published) : finds,
+    sellerHistoryMatch, researchScreen, discoveredByLanes, ...published }) => published) : finds,
   phase: "final",
   publicationStatus: "final",
   runId,
