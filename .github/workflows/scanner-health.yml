@@ -1,0 +1,27 @@
+name: Daily scanner health
+on:
+  schedule:
+    # Pacific standard time throughout this 30-day evaluation.
+    - cron: '45 13 * 12,1 *'
+    - cron: '15 16 * 12,1 *'
+    - cron: '41 16 * 12,1 *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  readback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare public status with the report and its receipt
+        env:
+          SLOT: ${{ github.event.schedule }}
+        run: |
+          case "$SLOT" in
+            '45 13 * 12,1 *') node scripts/checkScannerHealth.mjs --start ;;
+            '') node scripts/checkScannerHealth.mjs --probe ;;
+            *) node scripts/checkScannerHealth.mjs ;;
+          esac

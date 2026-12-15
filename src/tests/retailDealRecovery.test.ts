@@ -84,7 +84,7 @@ describe("finishable daily research cohort", () => {
       soldUnits90Days: 2, roiRatio: 0.42, expectedNetProfit: 6.71,
       soldEvidence: { source: "ebay-product-research", capturedAt: now, velocityEvidence: "verified_window_totals" },
       activeEvidence: { capturedAt: now }, retailVerification: { status: "verified", checkedAt: now },
-      gates: { activeEvidence: true, soldEvidence: true, matchConfidence: true, purchaseOffer: true } });
+      gates: { annualDemand: true, activeEvidence: true, soldEvidence: true, matchConfidence: true, purchaseOffer: true } });
     const checked = Date.parse(now);
     expect(slowerSaleWithMargin(find, checked)).toBe(true);
     expect(slowerSaleWithMargin({ ...find, expectedNetProfit: 0.50 }, checked)).toBe(false);

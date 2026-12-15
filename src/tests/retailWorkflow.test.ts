@@ -17,6 +17,30 @@ const verifiedCapture = { query, status: "complete", capturedAt: at, condition: 
   url: `https://www.ebay.com/sh/research?keywords=${encodeURIComponent(query)}&conditionId=1000&categoryId=176985&tabName=SOLD&dayRange=90`, rows: [] };
 
 describe("retail workflow state", () => {
+  it("reuses today's bounded discovery and validated local final", () => {
+    const fixture = workflowFixture();
+    try {
+      const started = fixture.run(["--dailyDeals"]);
+      expect(started.status, started.stderr).toBe(0);
+      const args = JSON.parse(readFileSync(join(fixture.workspace, "scanner-arguments.json"), "utf8"));
+      expect(args).toEqual(expect.arrayContaining(["--maxResearchPoolSize=3", "--fetchRetries=1", "--skipUpload", "--profitHunt", "--ebayPurchaseMaxLanes=12", "--ebayPurchaseMaxDetailRequests=48"]));
+      expect(args).not.toContain("--skipActiveEnrichment");
+      expect(args.some((value: string) => value.startsWith("--sources="))).toBe(false);
+      const again = fixture.run(["--dailyDeals"]);
+      expect(again.status, again.stderr).toBe(0);
+      const reused = JSON.parse(again.stdout);
+      expect(reused.reused).toBe(true);
+      const finished = fixture.run(["--finish=" + reused.contextPath]);
+      expect(finished.status, finished.stderr).toBe(0);
+      const steps = readFileSync(join(fixture.workspace, "steps.jsonl"), "utf8");
+      expect(steps.match(/"step":"upload"/g)).toHaveLength(1);
+      expect(steps).toContain("--dryRun");
+      const repeat = fixture.run(["--finish=" + reused.contextPath]);
+      expect(repeat.status, repeat.stderr).toBe(0);
+      expect(JSON.parse(repeat.stdout)).toMatchObject({ reused: true, localOnly: true, status: "validated" });
+      expect(readFileSync(join(fixture.workspace, "steps.jsonl"), "utf8")).toBe(steps);
+    } finally { fixture.cleanup(); }
+  });
   it("retains failure cause and stage without leaking raw output or credentials", () => {
     const failure = workflowFailure({ message: "Workflow failed: HTTP 403 https://secret.example/?token=private-token Authorization: Bearer private-key", workflowStep: "scripts/runRetailArbitrageScan.mjs" }, "running");
     expect(failure).toMatchObject({ code: "access_denied", stage: "scripts/runRetailArbitrageScan.mjs" });

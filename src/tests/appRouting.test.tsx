@@ -38,9 +38,12 @@ describe("App routing", () => {
     expect(container?.querySelector("h1")?.textContent).toBe("Top deals");
     const albums = container?.querySelectorAll(".picks-albums li");
     const sales = container?.querySelectorAll(".picks-sales li");
-    expect(albums).toHaveLength(5);
-    expect(albums?.[0].textContent).toContain("resale unverified");
-    expect(albums?.[0].querySelector("a")?.href).toBe(items[0].url);
+    expect(albums).toHaveLength(0);
+    expect(container?.querySelector(".picks-albums")?.textContent).toContain("No verified album buys");
+    const leads = container?.querySelectorAll(".album-research-leads li");
+    expect(leads).toHaveLength(5);
+    expect(leads?.[0].textContent).toContain("resale unverified");
+    expect(leads?.[0].querySelector("a")?.href).toBe(items[0].url);
     expect(sales).toHaveLength(5);
     expect(sales?.[0].textContent).toContain("Storewide");
     expect(sales?.[0].textContent).toContain("code VINYL");

@@ -284,6 +284,7 @@ describe("retailer update and review contracts", () => {
       title: `Album ${Math.floor(i / 2)}`,
       candidateTier: "A" as const,
       decision: "BUY",
+      gates: { annualDemand: true },
       expectedNetProfit: 10 + i,
       roiRatio: 0.5,
     }));

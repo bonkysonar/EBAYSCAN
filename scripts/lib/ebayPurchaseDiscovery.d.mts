@@ -1,4 +1,7 @@
 export type EbayPurchaseQueryLane = {
+  seller?: string;
+  categoryOnly?: boolean;
+  crossListedMusic?: boolean;
   id: string;
   maxAllInPrice?: number | null;
   maxItemPrice?: number | null;
@@ -10,6 +13,9 @@ export type EbayPurchaseQueryLane = {
 };
 
 export type EbayPurchaseCandidate = {
+  crossListedMusic?: boolean;
+  sourceRemainingQuantity?: number | null;
+  sourceReportedSold?: number | null;
   artist: string;
   available: true;
   condition: "new/sealed";
@@ -40,6 +46,7 @@ export type EbayPurchaseCandidate = {
 };
 
 export type EbayPurchaseRejectionReason =
+  | "seller_mismatch"
   | "above_lane_price_ceiling"
   | "below_lane_price_floor"
   | "currency_mismatch"
@@ -56,6 +63,7 @@ export type EbayPurchaseRejectionReason =
   | "record_signal_missing"
   | "seller_reputation_below_threshold"
   | "seller_reputation_missing"
+  | "seller_mismatch"
   | "shipping_quote_not_fixed"
   | "shipping_unknown"
   | "unavailable"
@@ -65,6 +73,7 @@ export type EbayPurchaseLaneReport = {
   acceptedCount: number;
   complete: boolean;
   coverageRate: number | null;
+  categoryId?: string;
   duplicateCount: number;
   errors: string[];
   id: string;
@@ -118,6 +127,7 @@ export type EbayPurchaseDiscoveryResult = {
     currency: string;
     deliveryCountry: string;
     deliveryPostalCodeConfigured: boolean;
+    sellerCoverage?: { corroboratedCrossListings: number; bulkListings: number };
     detailVerification: {
       attemptedCandidateCount: number;
       errors: Array<{ itemId: string; message: string; status: number | null }>;
@@ -128,7 +138,7 @@ export type EbayPurchaseDiscoveryResult = {
       retryAfterMs: number | null;
       selectedCandidateCount: number;
       selectedLaneCount: number;
-      selectionMode: "lane_round_robin";
+      selectionMode: "lane_round_robin" | "seller_then_round_robin";
       skippedCount: number;
       stopReason: "authentication_error" | "disabled" | "exhausted" | "rate_limited" | "request_cap" | "request_errors";
       unknownCount: number;

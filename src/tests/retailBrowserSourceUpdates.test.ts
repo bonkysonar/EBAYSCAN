@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { verifyRetailerBrowserOffer } from "../../scripts/lib/retailBrowserOfferEvidence.mjs";
 import { evaluateOpportunity } from "../lib/arbitrage/evaluateOpportunity.mjs";
+import { annualEvidence } from "./annualDemandFixture";
 import { mergeVerifiedSourceUpdates } from "../server/retailSourceUpdates";
 import type { ArbitrageFind, ArbitrageImportPayload } from "../lib/arbitrage/types";
 
@@ -152,7 +153,7 @@ describe("individual retailer browser offers at publication", () => {
       activeEvidence: { capturedAt: observedAt, exactMatchedListingCount: 3, matchConfidence: "high", rawListingsInspected: 100,
         searchComplete: true, status: "available" },
       soldEvidence: { capturedAt: observedAt, condition: "new_sealed", conservativeResalePrice: 40, latestSaleDate: "2026-10-28",
-        matchConfidence: "high", source: "local-own-sales-history", status: "validated", unitsSold30Days: 5,
+        matchConfidence: "high", ...annualEvidence(observedAt, 40), status: "validated", unitsSold30Days: 5,
         unitsSold90Days: 12, unitsSold365Days: 30 } };
     const fresh = evaluateOpportunity(find, {}, now);
     expect(fresh.decision).toBe("BUY");

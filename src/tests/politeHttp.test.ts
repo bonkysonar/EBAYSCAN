@@ -1,7 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPoliteFetcher } from "../../scripts/lib/politeHttp.mjs";
 
 describe("polite HTTP scheduling", () => {
+  it("paces different Shopify stores together without delaying unrelated retailers", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      const read = createPoliteFetcher({
+        pacedHosts: new Set(["first.example", "second.example"]), minStartIntervalMs: 850,
+        fetchImpl: async url => { calls.push(new URL(url).host); return { status: 200 }; },
+      });
+      const result = Promise.all(["first", "second", "other"].map(host => read("https://" + host + ".example/")));
+      await vi.advanceTimersByTimeAsync(849);
+      expect(calls).toEqual(["first.example", "other.example"]);
+      await vi.advanceTimersByTimeAsync(1);
+      await result;
+      expect(calls).toEqual(["first.example", "other.example", "second.example"]);
+    } finally { vi.useRealTimers(); }
+  });
   it("retries retryable responses with bounded backoff", async () => {
     const delays: number[] = [];
     let attempts = 0;

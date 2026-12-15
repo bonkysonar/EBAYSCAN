@@ -18,10 +18,20 @@ export function discoverDominoProducts(html, pageUrl) {
  * A parent "From" price, another currency, or a download is never vinyl evidence. */
 export function parseDominoVinyl(html, pageUrl) {
   const marker = /\bdata:\s*(?=\{"releases":)/.exec(String(html));
-  if (!marker) return [];
   let data;
-  try { data = JSON.parse(balancedJsonAfter(String(html),marker.index + marker[0].length)); }
+  try {
+    if (marker) {
+      data = JSON.parse(balancedJsonAfter(String(html),marker.index + marker[0].length));
+    } else {
+      // Current pages wrap the purchase controls in a JSON-escaped string.
+      // Decode that literal only. Never run retailer scripts.
+      const encoded = String(html).match(/window\.dominoReleasePage\s*=\s*JSON\.parse\(\s*'([^']+)'\s*\)/)?.[1];
+      if (!encoded) return [];
+      data = JSON.parse(JSON.parse('"' + encoded + '"'))?.data;
+    }
+  }
   catch { return []; }
+  if (!Array.isArray(data?.releases)) return [];
   const products = extractStructuredRetailPayloads(html).flatMap(p=>p['@graph'] ?? [p]).filter(p=>p['@type']==='Product');
   const items = [];
   for (const release of data.releases ?? []) {
@@ -32,7 +42,7 @@ export function parseDominoVinyl(html, pageUrl) {
     const offers = (Array.isArray(product?.offers) ? product.offers : [product?.offers]).filter(o=>o && o.sku === release.sku && o.priceCurrency === currency && o.description === release.format && /\/InStock$/.test(o.availability));
     if (offers.length !== 1 || !/^[A-Z]{3}$/.test(currency)) continue;
     const offer = offers[0], price = Number(offer.price);
-    if (!(price > 0) || Math.abs(price - Number(release.ga_data.value)) > .001) continue;
+    if (!(price > 0) || !Number.isFinite(Number(release.ga_data?.value)) || Math.abs(price - Number(release.ga_data.value)) > .001) continue;
     let url;
     try { url = new URL(offer.url,pageUrl); } catch { continue; }
     if (url.origin !== new URL(pageUrl).origin || !url.pathname.startsWith(new URL(pageUrl).pathname.split('/').slice(0,4).join('/')+'/')) continue;

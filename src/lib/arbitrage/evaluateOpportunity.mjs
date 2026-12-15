@@ -1,10 +1,12 @@
+import { fastReturnFloors, fastTurnCheck } from "./fastTurn.mjs";
 import { retailEligibility } from "../../../scripts/lib/retailIdentity.mjs";
 import { retailerBrowserOfferIsCurrent } from "../../../scripts/lib/retailBrowserOfferEvidence.mjs";
 import { shippingOfferScenario } from "./shippingOffer.mjs";
 import { checkoutBasketScenario } from "./checkoutBasket.mjs";
 import { resalePricing, sellingCostsForFormat } from "./resalePricing.mjs";
 
-export const EVALUATION_VERSION = 16;
+import { currentAnnualBenchmark, MIN_SOLD_PRICE_GAP } from "./annualDemand.mjs";
+export const EVALUATION_VERSION = 17;
 
 const MAX_FUTURE_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
@@ -126,8 +128,19 @@ export function evaluateOpportunity(
     find.lowestActivePriceDestinationVerified === false
       ? null
       : finitePositive(find.lowestActivePrice);
-  const historicalResalePrice = canonicalResalePrice(find);
+  const benchmark = currentAnnualBenchmark(find.soldEvidence, now);
+  const historical = canonicalResalePrice(find);
+  const historicalResalePrice = benchmark?.averageSoldPrice && historical !== null
+    ? Math.min(benchmark.averageSoldPrice, historical) : historical;
   const pricing = resalePricing(find, sold, active, historicalResalePrice, now, settings.minBuyMatchConfidence);
+  const annual = find.requireFastTurn ? benchmark : null;
+  if (find.requireFastTurn && pricing.resalePrice !== null) {
+    const cap = Math.min(pricing.resalePrice, annual?.averageSoldPrice ?? Infinity, pricing.lowestActivePrice ?? Infinity);
+    if (cap < pricing.resalePrice) {
+      pricing.basis = "fast_turn_price_cap";
+      pricing.resalePrice = cap;
+    }
+  }
   const { activeResaleCap, resalePrice } = pricing;
   const formatCosts = sellingCostsForFormat(find, settings);
   const verifiedCheckoutBasket = checkoutBasketScenario(find, now);
@@ -220,7 +233,11 @@ export function evaluateOpportunity(
         ? round(active.exactCount / longTermSalesPerMonth, 2)
         : null
       : finiteNonNegative(find.longTermSupplyMonths);
-  const estimatedDaysToSell = estimateDaysToSell(
+  const inboundShippingKnown = Boolean(verifiedCheckoutBasket) ||
+    finiteNonNegative(find.costs?.inboundShipping) !== null;
+  const turn = find.requireFastTurn ? fastTurnCheck(find, { annual, sold, active, now,
+    floor: pricing.lowestActivePrice, ledger: costLedger, shippingKnown: inboundShippingKnown, settings }) : null;
+  const estimatedDaysToSell = turn ? turn.coverageDays : estimateDaysToSell(
     active.exactCount,
     activeSupplyMonths,
     longTermSupplyMonths,
@@ -283,12 +300,16 @@ export function evaluateOpportunity(
   // A default shipping allowance is useful for a conservative scenario, but
   // cannot prove that a retailer offer loses money. Likewise, provisional or
   // mismatched sold rows must not bypass the evidence checks via a hard reject.
-  const inboundShippingKnown = Boolean(verifiedCheckoutBasket) ||
-    finiteNonNegative(find.costs?.inboundShipping) !== null;
+  const verifiedLandedCost = shippingScenario ? buildCostLedger(purchasePriceForLedger, resalePrice, formatCosts, settings).landedCost : costLedger.landedCost;
+  const annualGap = !currencyConversionRequired && sourcePurchasePrice > 0 && inboundShippingKnown && benchmark?.averageSoldPrice
+    ? roundMoney(benchmark.averageSoldPrice - verifiedLandedCost) : null;
+  const stickerExceedsCeiling = !currencyConversionRequired && benchmark?.averageSoldPrice &&
+    roundMoney(benchmark.averageSoldPrice - costLedger.purchasePrice) < MIN_SOLD_PRICE_GAP;
+  const annualDemand = annualGap !== null && annualGap >= MIN_SOLD_PRICE_GAP;
   const economicsEvidenceVerified = soldEvidence && activeEvidence &&
     marketEvidenceFreshness && matchConfidence && offerFreshness &&
     purchaseOfferVerified && inboundShippingKnown;
-  const strategyOptions = buildStrategyOptions({
+  let strategyOptions = buildStrategyOptions({
     activeSupplyMonths,
     costLedger,
     currencyConversionRequired,
@@ -308,14 +329,18 @@ export function evaluateOpportunity(
     sourceMinNetProfit,
     sourceMinRoi,
   });
+  if (turn) {
+    strategyOptions = strategyOptions.filter(option => option.id === "fast_turn")
+      .map(option => ({ ...option, eligible: option.eligible && turn.passed }));
+  }
   const demand = strategyOptions.some((option) => option.demandQualified);
   const supply =
     active.exactCount !== null &&
     active.exactCount <= settings.maxActiveListings &&
     estimatedDaysToSell !== null &&
     estimatedDaysToSell <= settings.highMarginMaxDaysToSell;
-  const recommendedStrategy =
-    strategyOptions.find((option) => option.eligible)?.id ?? null;
+  const strategy = strategyOptions.find((option) => option.eligible)?.id ?? null;
+  const recommendedStrategy = annualDemand ? strategy : null;
   const economics = strategyOptions.some((option) => option.economicsQualified);
   const priority = buildPriorityScore({
     active,
@@ -333,8 +358,8 @@ export function evaluateOpportunity(
     sold,
     soldEvidence,
   });
-  const recommendedMaxPurchasePrice =
-    resalePrice === null || currencyConversionRequired
+  let recommendedMaxPurchasePrice =
+    resalePrice === null || currencyConversionRequired || !benchmark?.averageSoldPrice
       ? null
       : maximumPurchasePriceForStrategies(
           resalePrice,
@@ -343,9 +368,16 @@ export function evaluateOpportunity(
           sourceMinNetProfit,
           sourceMinRoi,
           strategyOptions,
+          roundMoney(benchmark.averageSoldPrice - MIN_SOLD_PRICE_GAP),
         );
 
+  if (turn) {
+    recommendedMaxPurchasePrice = turn.passed && recommendedMaxPurchasePrice != null
+      ? Math.min(recommendedMaxPurchasePrice, annualPriceLimit(annual.averageSoldPrice, acquisitionCosts, settings)) : null;
+  }
   const gates = {
+    annualDemand,
+    ...(turn ? { fastTurn: turn.passed } : {}),
     activeEvidence,
     demand,
     economics,
@@ -368,7 +400,7 @@ export function evaluateOpportunity(
     estimatedDaysToSell,
     lowestActiveMarketPrice,
     priority,
-    recommendedStrategy,
+    recommendedStrategy: strategy,
     marketEvidenceFreshness,
     matchConfidence,
     offerFreshness,
@@ -384,6 +416,15 @@ export function evaluateOpportunity(
     supply,
   });
   const eligibility = retailEligibility(find);
+  if (!annualDemand) {
+    if (decision === "BUY" || reasonCodes.some(code => code.startsWith("STRATEGY_"))) {
+      decision = "REVIEW";
+      reasonCodes = [];
+    }
+    reasonCodes.push(!benchmark ? "ANNUAL_LISTING_RESEARCH_NEEDED" :
+      !benchmark.averageSoldPrice ? "ANNUAL_LISTING_VOLUME_TOO_LOW" :
+      annualGap === null && !stickerExceedsCeiling ? "LANDED_COST_UNVERIFIED" : "ANNUAL_PRICE_GAP_TOO_SMALL");
+  }
   if (lowestPriceLedger && (lowestPriceLedger.expectedNetProfit < settings.considerationMinNetProfitDollars ||
       lowestPriceLedger.roiRatio < settings.considerationMinRoiRatio)) {
     if (decision === "BUY") decision = "REVIEW";
@@ -396,6 +437,10 @@ export function evaluateOpportunity(
     decision = "REVIEW";
     reasonCodes = [...reasonCodes, "PRODUCT_IDENTITY_UNRESOLVED"];
   }
+  const displayOptions = annualDemand ? strategyOptions : strategyOptions.map(option => ({
+    ...option, eligible: false, reason: "Requires a verified annual listing with 20 sales and a $6 spread above landed cost.",
+  }));
+  if (turn) reasonCodes.push(...turn.blocks.map(block => block.code));
   const reasons = describeDecision({
     active,
     activeEvidenceAge,
@@ -424,11 +469,15 @@ export function evaluateOpportunity(
     sold,
     soldConditionMatches,
     soldEvidenceAge,
-    strategyOptions,
+    strategyOptions: displayOptions,
   });
+  if (turn) reasons.push(...turn.blocks.map(block => block.message));
   if (shippingScenario) reasons.push(shippingScenario.condition);
+  if (!benchmark) reasons.push("Current annual eBay Product Research is needed to verify a matching listing with 20 sales.");
+  else if (!benchmark.averageSoldPrice) reasons.push(`The busiest matching listing sold ${benchmark.maxListingUnits} in the past year. The minimum is 20.`);
+  else reasons.push(`${benchmark.listingUnits} sold in one matching listing at ${money(benchmark.averageSoldPrice)} average item price over the past year. ${annualGap !== null ? `The spread above landed cost is ${money(annualGap)} (minimum $6).` : stickerExceedsCeiling ? "The sticker price alone leaves less than $6." : "Landed cost needs verification."}`);
   if (historicalResalePrice !== null && resalePrice < historicalResalePrice)
-    reasons.push(`Historical sold estimate ${money(historicalResalePrice)} is capped at ${money(resalePrice)} using ${pricing.basis === "sold_and_active_lower_quartile" ? "the lower quarter of fresh matching active quotes" : "a 2% undercut of the fresh matching active quote"}.`);
+    reasons.push(`Historical sold estimate ${money(historicalResalePrice)} is capped at ${money(resalePrice)} using ${pricing.basis === "fast_turn_price_cap" ? "the lower of the annual benchmark and current matching quote" : pricing.basis === "sold_and_active_lower_quartile" ? "the lower quarter of fresh matching active quotes" : "a 2% undercut of the fresh matching active quote"}.`);
   if (lowestPriceLedger) reasons.push(`At the cheapest matching quote (${money(pricing.lowestActivePrice)} delivered), net would be ${money(lowestPriceLedger.expectedNetProfit)} and ROI ${percentText(lowestPriceLedger.roiRatio)}. The resale target requires selling above that quote.`);
   const candidateAssessment = assessCandidateOpportunity({
     ...find,
@@ -449,6 +498,7 @@ export function evaluateOpportunity(
     allInCost: costLedger.totalCost,
     cashReturnPer30Days,
     ...candidateAssessment,
+    ...(turn ? { inventoryCoverageDays: turn.coverageDays } : {}),
     conservativeResalePrice: resalePrice,
     historicalResalePrice,
     activeResaleCap,
@@ -497,7 +547,7 @@ export function evaluateOpportunity(
         ? convertedPurchasePrice
         : find.purchasePriceUsd,
     status: decision,
-    strategyOptions,
+    strategyOptions: displayOptions,
   };
 }
 
@@ -1421,6 +1471,7 @@ function buildStrategyOptions(context) {
     !currencyConversionRequired &&
     resalePrice !== null &&
     resalePrice >= settings.minAverageSoldPrice;
+  const huntFloors = find.requireFastTurn ? fastReturnFloors(find, settings) : null;
   const quickDemand =
     sold.velocityValidated &&
     sold.units90 !== null &&
@@ -1530,10 +1581,10 @@ function buildStrategyOptions(context) {
       evidenceReady,
       estimatedDaysToSell,
       id: "fast_turn",
-      label: "Fast turn / smaller margin",
-      maxDaysToSell: settings.fastTurnMaxDaysToSell,
-      minNetProfitDollars: Math.max(settings.fastTurnMinNetProfitDollars, settings.considerationMinNetProfitDollars),
-      minRoiRatio: Math.max(settings.fastTurnMinRoiRatio, settings.considerationMinRoiRatio),
+      label: find.requireFastTurn ? "Fast turn / 30 days" : "Fast turn / smaller margin",
+      maxDaysToSell: find.requireFastTurn ? Math.min(30, settings.fastTurnMaxDaysToSell) : settings.fastTurnMaxDaysToSell,
+      minNetProfitDollars: huntFloors?.net ?? Math.max(settings.fastTurnMinNetProfitDollars, settings.considerationMinNetProfitDollars),
+      minRoiRatio: huntFloors?.roi ?? Math.max(settings.fastTurnMinRoiRatio, settings.considerationMinRoiRatio),
       partialDemand: false,
       thresholdReasons: [
         "The smallest margin floor is reserved for validated recent velocity, strong sell-through, and a short inventory horizon.",
@@ -1827,6 +1878,7 @@ function maximumPurchasePriceForStrategies(
   sourceMinNetProfit,
   sourceMinRoi,
   strategyOptions,
+  maxLandedCost,
 ) {
   const actionableOptions = strategyOptions.filter(
     (option) => option.demandQualified || option.watchQualified,
@@ -1845,9 +1897,21 @@ function maximumPurchasePriceForStrategies(
         option.id === "high_margin"
           ? Math.max(option.minRoiRatio, sourceMinRoi ?? 0)
           : option.minRoiRatio,
+        maxLandedCost,
       ),
     ),
   );
+}
+
+function annualPriceLimit(average, costs, settings) {
+  let low = 0, high = Math.ceil(average * 100);
+  while (low + 1 < high) {
+    const cents = Math.floor((low + high) / 2);
+    const ledger = buildCostLedger(cents / 100, average, costs, settings);
+    if (Math.round((average - ledger.landedCost) * 100) >= MIN_SOLD_PRICE_GAP * 100) low = cents;
+    else high = cents;
+  }
+  return low / 100;
 }
 
 function maximumPurchasePrice(
@@ -1856,6 +1920,7 @@ function maximumPurchasePrice(
   settings,
   minNetProfitDollars = settings.balancedMinNetProfitDollars,
   minRoiRatio = settings.balancedMinRoiRatio,
+  maxLandedCost = Infinity,
 ) {
   let low = 0;
   let high = Math.max(0, resalePrice);
@@ -1864,7 +1929,7 @@ function maximumPurchasePrice(
     const ledger = buildCostLedger(candidate, resalePrice, costs, settings);
     const passes =
       ledger.expectedNetProfit !== null &&
-      ledger.expectedNetProfit >= minNetProfitDollars &&
+      ledger.landedCost <= maxLandedCost && ledger.expectedNetProfit >= minNetProfitDollars &&
       ledger.roiRatio !== null &&
       ledger.roiRatio >= minRoiRatio;
     if (passes) low = candidate;
@@ -1873,7 +1938,7 @@ function maximumPurchasePrice(
   const rounded = Math.floor(low * 100) / 100;
   const ledger = buildCostLedger(rounded, resalePrice, costs, settings);
   return ledger.expectedNetProfit !== null &&
-    ledger.expectedNetProfit >= minNetProfitDollars &&
+    ledger.landedCost <= maxLandedCost && ledger.expectedNetProfit >= minNetProfitDollars &&
     ledger.roiRatio !== null &&
     ledger.roiRatio >= minRoiRatio
     ? rounded
@@ -2036,6 +2101,7 @@ function validDate(value) {
 
 function emptyGates() {
   return {
+    annualDemand: false,
     activeEvidence: false,
     demand: false,
     economics: false,

@@ -13,6 +13,7 @@ import {
 } from "../../scripts/lib/retailIdentity.mjs";
 import { verifyRetailOffer } from "../../scripts/lib/retailOfferVerification.mjs";
 import { evaluateOpportunity } from "../lib/arbitrage/evaluateOpportunity.mjs";
+import { annualEvidence } from "./annualDemandFixture";
 
 const source = { id: "store", name: "Record Store" };
 const at = "2026-09-04T12:00:00.000Z";
@@ -53,7 +54,7 @@ describe("real retail scanner failure regressions", () => {
         conservativeResalePrice: 53,
         latestSaleDate: "2026-09-02",
         matchConfidence: "high",
-        source: "local-own-sales-history",
+        ...annualEvidence(at, 53),
         status: "validated",
         unitsSold30Days: 5,
         unitsSold90Days: 12,

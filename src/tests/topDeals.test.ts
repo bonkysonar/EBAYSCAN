@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
-import { topAlbums } from "../lib/arbitrage/topDeals";
-import { defaultArbitrageSettings } from "../lib/arbitrage/rules";
+import { retailAlbumLeads } from "../lib/arbitrage/topDeals";
 import type { ArbitrageScoredFind } from "../lib/arbitrage/types";
 import type { RetailMarkdownPayload } from "../lib/arbitrage/dealRadar";
 
@@ -15,7 +14,7 @@ it("keeps a freshly researched loss out of the unverified list while allowing a 
   const loss = { id: "loss", artist: first.artist, title: first.title, sourceUrl: first.url, purchasePrice: 18,
     soldEvidence: { capturedAt: stamp }, activeEvidence: { capturedAt: stamp }, expectedNetProfit: -2,
     gates: { matchConfidence: true, soldEvidence: true, activeEvidence: true }, decision: "REJECT" } as ArbitrageScoredFind;
-  const rank = () => topAlbums([loss], null, { recordOutcomes: {}, saleOutcomes: {} }, defaultArbitrageSettings, now, feed);
+  const rank = () => retailAlbumLeads([loss], null, { recordOutcomes: {}, saleOutcomes: {} }, now, feed);
   expect(rank().map(row => row.url)).toEqual([other.url]);
   first.price = 12;
   expect(rank().map(row => row.url)).toEqual([first.url]);

@@ -1,3 +1,4 @@
+import { researchProgress } from "../../scripts/lib/retailWorkflowState.mjs";
 import { describe, expect, it } from "vitest";
 import { buildPersistentResearchQueue } from "../../scripts/lib/persistentResearchQueue.mjs";
 import { assessSoldCapture, mergeSoldCaptures } from "../../scripts/lib/soldCaptureQuality.mjs";
@@ -14,6 +15,49 @@ const captures = { captureMethod: "visible_browser", pages: [page] };
 const draft = { phase: "scan", runId: "scan-one", researchCandidates: [find] };
 
 describe("persistent sold research", () => {
+  it("screens one annual listing at a time before spending a recent search", () => {
+    const annual = { ...page, periodDays: 365, url: page.url.replace("dayRange=90", "dayRange=365"),
+      observedWindow: { startDate: "2025-09-30", endDate: "2026-09-30" } };
+    const second = { ...row, itemUrl: "https://www.ebay.com/itm/123456789013" };
+    const check = (rows: typeof row[], price: number, change = {}) => {
+      const candidate = { ...find, purchasePrice: price, costs: { inboundShipping: 0, taxAmount: 0 } };
+      const run = { ...annual, rows, ...change };
+      const research = curateResearchForFind(candidate, { entries: [{ findId: find.id, runs: [run] }] }, now);
+      const { plan } = buildPersistentResearchQueue({ ...draft, researchFirstWindowDays: 365, researchCandidates: [candidate] },
+        { now, captures: { ...captures, pages: [run] } });
+      return { benchmark: research.annualListingBenchmark, windows: plan.entries.map((entry: { periodDays: number }) => entry.periodDays) };
+    };
+    expect(check([{ ...row, totalSold: 19 }, { ...second, totalSold: 1 }], 10)).toMatchObject({
+      benchmark: { maxListingUnits: 19, listingUnits: null, averageSoldPrice: null }, windows: [] });
+    const rows = [{ ...row, totalSold: 20, avgSoldPrice: 17 }, { ...second, totalSold: 74, avgSoldPrice: 35 }];
+    expect(check(rows, 11)).toMatchObject({ benchmark: { listingUnits: 20, averageSoldPrice: 17 }, windows: [90] });
+    expect(check(rows, 11.01).windows).toEqual([]);
+    expect(check(rows, 10, { url: annual.url + "&marketplace=EBAY-GB" }).benchmark).toBeNull();
+    expect(check(rows, 10, { query: "Unrelated release" }).benchmark).toBeNull();
+    expect(check(rows, 10, { capturedAt: "2026-10-01T08:00:00Z" }).windows).toEqual([365]);
+    expect(check([{ ...row, totalSold: 20.5 }], 10).benchmark).toBeNull();
+  });
+  it("routes the fast hunt through annual qualification and both recent windows", () => {
+    const candidate = { ...find, requireFastTurn: true, costs: { inboundShipping: 0 } };
+    const hunt = { ...draft, profitHunt: {}, researchFirstWindowDays: 365, researchCandidates: [candidate] };
+    const annual = { ...page, periodDays: 365, url: page.url.replace("dayRange=90", "dayRange=365"),
+      rows: [{ ...row, totalSold: 24 }], observedWindow: { startDate: "2025-09-30", endDate: "2026-09-30" } };
+    const month = { ...page, periodDays: 30, url: page.url.replace("dayRange=90", "dayRange=30"),
+      rows: [{ ...row, totalSold: 5 }], observedWindow: { startDate: "2026-08-31", endDate: "2026-09-30" } };
+    const quarter = { ...page, rows: [{ ...row, totalSold: 13 }] };
+    const plan = (pages: unknown[]) => buildPersistentResearchQueue(hunt, { now, captures: { ...captures, pages } });
+    const periods = (pages: unknown[]) => plan(pages).plan.entries.map((entry: { periodDays: number }) => entry.periodDays).sort();
+    expect(periods([])).toEqual([365]);
+    expect(periods([annual])).toEqual([30, 90]);
+    expect(periods([annual, quarter])).toEqual([30]);
+    const complete = plan([annual, month, quarter]);
+    expect(complete.plan.entries).toHaveLength(0);
+    const research = curateResearchForFind(candidate, complete.checkpoint, now);
+    expect(mergeResearchSoldEvidence(null, research, page.capturedAt)).toMatchObject({
+      unitsSold30Days: 5, unitsSold90Days: 13, unitsSold365Days: 24,
+      observedWindows: { 30: month.observedWindow, 90: quarter.observedWindow }, annualListingBenchmark: { listingUnits: 24 },
+    });
+  });
   it("retains historical collection separately from expired decision evidence", () => {
     const first = buildPersistentResearchQueue(draft, { captures, now });
     const second = buildPersistentResearchQueue(draft, { captures, state: first.state, now: new Date("2026-10-10T14:00:00Z") });
@@ -201,5 +245,32 @@ describe("capture repair and observed periods", () => {
     const older = { ...page, capturedAt: "2026-09-30T13:00:00Z", observedWindow: { startDate: "2026-07-01", endDate: "2026-09-29" }, rows: [{ ...row, totalSold: 99, avgSoldPrice: 95 }] };
     const result = curateResearchForFind(find, { entries: [{ findId: find.id, runs: [page, older] }] }, now);
     expect(result).toMatchObject({ sales90Days: 9, totalSoldCount: 9, averageSoldPrice: 40 });
+  });
+});
+
+describe("daily evidence reconciliation", () => {
+  const annual = { ...page, periodDays: 365, url: page.url.replace("dayRange=90", "dayRange=365"),
+    observedWindow: { startDate: "2025-09-30", endDate: "2026-09-30" } };
+  const daily = { ...draft, researchFirstWindowDays: 365 };
+  it("prefers the corrected table in either order and holds true conflicts", () => {
+    const bad = { ...annual, observedWindow: { ...annual.observedWindow, startDate: "2025-09-28" } };
+    for (const pages of [[bad, annual], [annual, bad]]) {
+      const result = buildPersistentResearchQueue(daily, { captures: { ...captures, pages }, now });
+      expect(result.plan.summary.reused).toBe(1);
+      expect(researchProgress(daily,result.checkpoint,now).completed).toBe(1);
+    }
+    const conflict = { ...annual, rows: [{ ...row, totalSold: 200 }] };
+    for (const pages of [[annual, conflict], [conflict, annual]]) {
+      const result = buildPersistentResearchQueue(daily, { captures: { ...captures, pages }, now });
+      expect(result.plan.summary.repair).toBe(1);
+      expect(researchProgress(daily,result.checkpoint,now).completed).toBe(0);
+    }
+  });
+  it("expires both counts at six hours and keeps stale evidence out of the current selection", () => {
+    const result = buildPersistentResearchQueue(daily, { captures: { ...captures, pages:[annual] }, now });
+    const after = new Date(Date.parse(annual.capturedAt)+6*3600000);
+    expect(researchProgress(daily,result.checkpoint,after).completed).toBe(0);
+    const next = buildPersistentResearchQueue(daily,{ checkpoint:result.checkpoint, now:after });
+    expect(next.plan.summary).toMatchObject({ reused:0,refresh:1,coverage:"partial" });
   });
 });

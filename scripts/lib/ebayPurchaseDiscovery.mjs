@@ -1,4 +1,5 @@
 import { isMarketplaceNonRecordTitle } from "../../src/lib/arbitrage/marketplaceProductClassification.mjs";
+import { bullseyeDetail, listingSupply } from "./marketplaceHunt.mjs";
 
 export const EBAY_VINYL_CATEGORY_ID = "176985";
 export const EBAY_PURCHASE_SOURCE_ID = "ebay-purchase";
@@ -6,6 +7,7 @@ export const DEFAULT_EBAY_MIN_SELLER_FEEDBACK_SCORE = 25;
 export const DEFAULT_EBAY_MIN_SELLER_FEEDBACK_PERCENTAGE = 97;
 
 export function ebayPurchaseOfferVerification(candidate) {
+  if (candidate?.crossListedMusic) return "discovery_lead";
   return candidate?.shippingDestinationVerified === true &&
     candidate?.productIdentityVerification === "detail_aspects"
     ? "official_api"
@@ -137,7 +139,7 @@ const DEFAULT_DELIVERY_COUNTRY = "US";
 const DEFAULT_CURRENCY = "USD";
 const DEFAULT_PAGE_SIZE = 100;
 const DEFAULT_MAX_PAGES_PER_LANE = 4;
-const DEFAULT_MAX_LANES = 9;
+const DEFAULT_MAX_LANES = 10;
 const DEFAULT_MAX_CANDIDATES = 5_000;
 const DEFAULT_MAX_DETAIL_REQUESTS = 0;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
@@ -147,6 +149,7 @@ const MAX_LANES = 12;
 const MAX_CANDIDATES = 5_000;
 
 export const DEFAULT_EBAY_PURCHASE_LANES = Object.freeze([
+  Object.freeze({ id: "bullseye-deals-vinyl", seller: "bullseye_deals", categoryOnly: true, query: "Vinyl Records", maxAllInPrice: 35, sort: "price" }),
   Object.freeze({ id: "all-item-2-15", query: "vinyl record", minItemPrice: 2, maxItemPrice: 14.99, maxAllInPrice: 300, sort: "price" }),
   Object.freeze({ id: "all-item-15-30", query: "vinyl record", minItemPrice: 15, maxItemPrice: 29.99, maxAllInPrice: 300, sort: "price" }),
   Object.freeze({ id: "all-item-30-60", query: "vinyl record", minItemPrice: 30, maxItemPrice: 59.99, maxAllInPrice: 300, sort: "price" }),
@@ -343,6 +346,7 @@ export async function discoverEbayPurchases(options = {}) {
   for (const lane of lanes) {
     if (globalStopReason) break;
     const report = createLaneReport(lane);
+    report.categoryId = lane.crossListedMusic ? "176984" : requestOptions.categoryId;
     laneReports.push(report);
 
     for (let pageIndex = 0; pageIndex < maxPagesPerLane; pageIndex += 1) {
@@ -558,6 +562,12 @@ export async function discoverEbayPurchases(options = {}) {
       currency: requestOptions.currency,
       deliveryCountry: requestOptions.deliveryCountry,
       deliveryPostalCodeConfigured: Boolean(requestOptions.deliveryPostalCode),
+      ...(lanes.some(lane => lane.seller === "bullseye_deals") ? {
+        sellerCoverage: {
+          corroboratedCrossListings: candidates.filter(row => row.crossListedMusic).length,
+          bulkListings: candidates.filter(row => row.sellerName?.toLowerCase() === "bullseye_deals" && row.sourceRemainingQuantity >= 200).length,
+        },
+      } : {}),
       detailVerification: detailVerification.diagnostics,
       duplicateCount,
       errors,
@@ -587,7 +597,7 @@ export function buildEbayPurchaseSearchUrl(lane, options = {}) {
   if (!normalizedLane) throw new Error("A valid eBay purchase query lane is required.");
 
   const endpointRoot = cleanEndpoint(options.endpointRoot ?? DEFAULT_ENDPOINT_ROOT);
-  const categoryId = cleanText(options.categoryId) ?? EBAY_VINYL_CATEGORY_ID;
+  const categoryId = normalizedLane.crossListedMusic ? "176984" : cleanText(options.categoryId) ?? EBAY_VINYL_CATEGORY_ID;
   const currency = cleanText(options.currency)?.toUpperCase() ?? DEFAULT_CURRENCY;
   const deliveryCountry = cleanText(options.deliveryCountry)?.toUpperCase() ?? DEFAULT_DELIVERY_COUNTRY;
   const pageSize = boundedInteger(options.pageSize, DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
@@ -600,6 +610,7 @@ export function buildEbayPurchaseSearchUrl(lane, options = {}) {
   ];
   const deliveryPostalCode = cleanText(options.deliveryPostalCode);
   if (deliveryPostalCode) filters.push(`deliveryPostalCode:${deliveryPostalCode}`);
+  if (normalizedLane.seller) filters.push(`sellers:{${normalizedLane.seller}}`);
 
   const minItemPrice = normalizedLane.minItemPrice;
   const maxItemPrice = normalizedLane.maxItemPrice ?? normalizedLane.maxAllInPrice;
@@ -610,7 +621,7 @@ export function buildEbayPurchaseSearchUrl(lane, options = {}) {
   }
 
   const url = new URL("/buy/browse/v1/item_summary/search", endpointRoot);
-  url.searchParams.set("q", normalizedLane.query);
+  if (!normalizedLane.categoryOnly) url.searchParams.set("q", normalizedLane.query);
   url.searchParams.set("category_ids", categoryId);
   url.searchParams.set("filter", filters.join(","));
   url.searchParams.set("limit", String(pageSize));
@@ -632,9 +643,13 @@ export function assessEbayPurchaseItem(item, lane = {}, options = {}) {
     requiredTitleTokens: [],
     sort: "price",
   };
-  const categoryId = cleanText(options.categoryId) ?? EBAY_VINYL_CATEGORY_ID;
+  const categoryId = normalizedLane.crossListedMusic ? "176984" : cleanText(options.categoryId) ?? EBAY_VINYL_CATEGORY_ID;
   const expectedCurrency = cleanText(options.currency)?.toUpperCase() ?? DEFAULT_CURRENCY;
+  if (normalizedLane.seller && item.seller?.username?.toLowerCase() !== normalizedLane.seller) return rejection("seller_mismatch");
+  if (normalizedLane.crossListedMusic && (!item.leafCategoryIds?.includes("176984") ||
+      !/\b(?:vinyl|\d*lp)\b/i.test(title) || /\b(?:cds?|cassette|dvd)\b/i.test(title))) return rejection("non_record_title");
   if (!matchesVinylCategory(item, categoryId)) return rejection("wrong_category");
+  if (normalizedLane.seller && item.seller?.username?.toLowerCase() !== normalizedLane.seller) return rejection("seller_mismatch");
 
   const buyingOptions = stringArray(item.buyingOptions).map((value) => value.toUpperCase());
   if (!buyingOptions.includes("FIXED_PRICE")) return rejection("not_fixed_price");
@@ -645,7 +660,7 @@ export function assessEbayPurchaseItem(item, lane = {}, options = {}) {
   const titleAssessment = assessRecordTitle(title);
   if (
     !titleAssessment.accepted &&
-    (titleAssessment.reason !== "record_signal_missing" || options.requireTitleRecordSignal !== false)
+    (titleAssessment.reason !== "record_signal_missing" || (!normalizedLane.categoryOnly && options.requireTitleRecordSignal !== false))
   ) {
     return rejection(titleAssessment.reason);
   }
@@ -699,6 +714,7 @@ export function assessEbayPurchaseItem(item, lane = {}, options = {}) {
       condition: "new/sealed",
       costs: { inboundShipping: 0 },
       ebayItemId: itemId,
+      ...(normalizedLane.crossListedMusic ? { crossListedMusic: true } : {}),
       id: `ebay-purchase:${stableToken(itemId)}`,
       purchasePrice,
       purchasePriceIncludesShipping: true,
@@ -761,12 +777,21 @@ function normalizeLane(lane, index) {
   if (!isObject(lane)) return null;
   const query = cleanText(lane.query);
   if (!query) return null;
+  const seller = lane.seller?.toLowerCase?.();
+  if (lane.seller != null && !/^[a-z0-9_.-]{1,64}$/.test(seller ?? "")) throw new Error("Invalid eBay seller filter");
+  if ((lane.categoryOnly && !seller) || (lane.crossListedMusic && seller !== "bullseye_deals"))
+    throw new Error("A dedicated seller filter is required");
   return {
+    seller,
+    categoryOnly: lane.categoryOnly === true,
+    crossListedMusic: lane.crossListedMusic === true,
     id: cleanIdentifier(lane.id) ?? `lane-${index + 1}`,
     maxAllInPrice: optionalPositiveMoney(lane.maxAllInPrice),
     maxItemPrice: optionalPositiveMoney(lane.maxItemPrice),
     minAllInPrice: optionalPositiveMoney(lane.minAllInPrice),
     minItemPrice: optionalPositiveMoney(lane.minItemPrice),
+    seller: /^[a-z0-9_.-]+$/i.test(lane.seller ?? "") ? lane.seller.toLowerCase() : null,
+    categoryOnly: lane.categoryOnly === true && /^[a-z0-9_.-]+$/i.test(lane.seller ?? ""),
     query,
     requiredTitleTokens: uniqueStrings(stringArray(lane.requiredTitleTokens).map(normalizeWords).filter(Boolean)),
     sort: normalizeSort(lane.sort),
@@ -891,10 +916,29 @@ export async function verifyEbayPurchaseCandidateDetails(candidates, context) {
       continue;
     }
 
-    const assessment = assessEbayPurchaseDetail(payloadResult.value);
+    const detail = payloadResult.value;
+    if (candidate.discoveredByLanes?.some(id => id.startsWith("bullseye-")) &&
+        (detail.itemId !== candidate.ebayItemId || detail.seller?.username?.toLowerCase() !== "bullseye_deals")) {
+      rejectedCount++;
+      rejectedIndexes.add(index);
+      continue;
+    }
+    const assessment = assessEbayPurchaseDetail(detail);
     if (assessment.status === "rejected") {
       rejectedCount += 1;
       rejectedIndexes.add(index);
+      continue;
+    }
+    if (candidate.crossListedMusic) {
+      // A conflicting category remains a lead even with corroborating fields.
+      const evidence = bullseyeDetail(candidate, payloadResult.value);
+      if (!evidence) {
+        rejectedCount++;
+        rejectedIndexes.add(index);
+        continue;
+      }
+      unknownCount++;
+      candidateUpdates.set(index, { ...candidate, ...evidence, productIdentityEvidence: assessment.evidence });
       continue;
     }
     if (assessment.status === "verified") {
@@ -902,6 +946,7 @@ export async function verifyEbayPurchaseCandidateDetails(candidates, context) {
       candidateUpdates.set(index, {
         ...candidate,
         ...ebayDetailReleaseIdentity(payloadResult.value, candidate.sourceListingTitle),
+        ...listingSupply(payloadResult.value),
         productIdentityEvidence: assessment.evidence,
         productIdentityVerification: "detail_aspects",
       });
@@ -923,7 +968,7 @@ export async function verifyEbayPurchaseCandidateDetails(candidates, context) {
         : "exhausted";
   }
   const verifiedCandidates = candidates.flatMap((candidate, index) => {
-    if (rejectedIndexes.has(index)) return [];
+    if (rejectedIndexes.has(index) || (candidate.crossListedMusic && !candidateUpdates.has(index))) return [];
     return [candidateUpdates.get(index) ?? candidate];
   });
   return {
@@ -938,7 +983,7 @@ export async function verifyEbayPurchaseCandidateDetails(candidates, context) {
       retryAfterMs,
       selectedCandidateCount: selection.entries.length,
       selectedLaneCount: selection.laneCount,
-      selectionMode: "lane_round_robin",
+      selectionMode: selection.entries.some(row => row.laneId.startsWith("bullseye-")) ? "seller_then_round_robin" : "lane_round_robin",
       skippedCount: Math.max(0, candidates.length - attemptedCandidateCount),
       stopReason,
       unknownCount,
@@ -977,6 +1022,15 @@ function selectDetailCandidates(candidates, maxDetailRequests) {
 
   const positions = new Map([...buckets.keys()].map((laneId) => [laneId, 0]));
   const entries = [];
+  // Reserve detail checks for the monitored seller. Unchecked off-category
+  // results are always discarded. Keep each search's original order.
+  for (const id of ["bullseye-vinyl", "bullseye-music"]) {
+    const bucket = buckets.get(id);
+    if (!bucket) continue;
+    const count = Math.min(bucket.length, Math.max(0, Math.floor(maxDetailRequests * 2 / 3) - entries.length));
+    entries.push(...bucket.slice(0, count));
+    positions.set(id, count);
+  }
   while (entries.length < maxDetailRequests) {
     let selectedInRound = false;
     for (const [laneId, bucket] of buckets) {

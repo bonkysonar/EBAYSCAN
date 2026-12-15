@@ -2,10 +2,11 @@ import { researchSelection } from "./researchExclusions.mjs";
 import { createHash } from "node:crypto";
 import { buildProductResearchPlan, curateResearchForFind } from "./productResearchCuration.mjs";
 import { importBrowserSoldResearch } from "./browserSoldResearch.mjs";
-import { assessSoldCapture, researchQueryKey } from "./soldCaptureQuality.mjs";
+import { assessSoldCapture, captureRevisions, currentDailyCapture, researchQueryKey } from "./soldCaptureQuality.mjs";
 import { buildEbayProductResearchUrl } from "../../src/lib/arbitrage/soldResearchLinks.mjs";
 import { evaluateOpportunity } from "../../src/lib/arbitrage/evaluateOpportunity.mjs";
 import { mergeResearchSoldEvidence } from "./soldResearchWindow.mjs";
+import { MIN_SOLD_PRICE_GAP } from "../../src/lib/arbitrage/annualDemand.mjs";
 
 const DAY = 86400000;
 const hash = value => createHash("sha256").update(value).digest("hex");
@@ -32,13 +33,7 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
   const pagesByQuery = new Map();
   const savedPages = captures.captureMethod === "visible_browser" ? captures.pages ?? [] : [];
   const availablePages = [...savedPages, ...imported.entries.flatMap(entry => entry.runs ?? [])];
-  const seenPages = new Set();
-  for (const page of availablePages) {
-    // Pagination resumes retain the original observation timestamp. A saved
-    // partial page must not hide the completed capture with the same URL/time.
-    const identity = `${page.query}:${page.url}:${page.capturedAt}:${page.complete}:${page.completePagination}:${page.rows?.length}`;
-    if (seenPages.has(identity)) continue;
-    seenPages.add(identity);
+  for (const page of captureRevisions(availablePages.filter(page => groups.has(researchQueryKey(page.query))), now)) {
     const key = researchQueryKey(page.query), pages = pagesByQuery.get(key) ?? [];
     pages.push({ page, quality: assessSoldCapture(page, new Date(now)) });
     pagesByQuery.set(key, pages);
@@ -62,7 +57,7 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
         soldEvidence: mergeResearchSoldEvidence(find.soldEvidence, research, research.capturedAt),
       }, {}, timestamp) : null;
       const result = { find, research, priced };
-      if (research.status === "no_rows" && pages.some(({ page, quality }) => quality.windowVerified && page.rows.length)) {
+      if (research.status === "no_rows" && pages.some(({ page, quality }) => quality.windowVerified && page.rows.length && (payload.researchFirstWindowDays !== 365 || currentDailyCapture(page, now)))) {
         // A review applies only to this offer identity and this observed evidence.
         // New retailer identity or fresh captures require a new review.
         const reviewIdentity = [find.id, find.artist, find.title, find.sourceListingTitle, find.barcode, find.catalogNumber,
@@ -84,6 +79,25 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
       }
       return result;
     });
+    if (payload.researchFirstWindowDays === 365) {
+      addTask(group, pages, evidence, 365);
+      // The sticker price is a lower bound until shipping and tax are verified.
+      // Use a recent check only for an offer that could still clear the annual bar.
+      const survivors = evidence.filter(({ find, research, priced }) => {
+        const benchmark = research.annualListingBenchmark?.averageSoldPrice;
+        if (!benchmark) return false;
+        if (priced?.currencyConversionRequired) return true;
+        const cost = Number.isFinite(find.costs?.inboundShipping) && find.costs.inboundShipping >= 0 && !priced?.shippingScenario
+          ? priced?.costLedger?.landedCost : priced?.costLedger?.purchasePrice ?? find.purchasePrice;
+        return Math.round((benchmark - cost) * 100) >= MIN_SOLD_PRICE_GAP * 100;
+      });
+      if (survivors.length) {
+        const shortlist = { ...group, targets: survivors.map(row => row.find) };
+        addTask(shortlist, pages, survivors, 90);
+        if (payload.profitHunt) addTask(shortlist, pages, survivors, 30);
+      }
+      continue;
+    }
     addTask(group, pages, evidence, 90);
     const annualTargets = evidence.filter(({ research, priced }) => research.sales90Days > 0 && research.sales90Days < 6 && priced?.expectedNetProfit >= 12 && priced?.roiRatio >= .5);
     if (annualTargets.length) addTask({ ...group, targets: annualTargets.map(row => row.find) }, pages, annualTargets, 365);
@@ -105,6 +119,7 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
     retryLater: tasks.filter(task => task.retryAfter).length, scheduled: entries.length,
     deferred: Math.max(0, actionable.length - entries.length), editionReviews: editionReviews.length, reviewedEditions: reviewedEditions.length,
   };
+  if (summary.pending || summary.repair || summary.refresh || summary.editionReviews || !summary.tasks) summary.coverage = "partial";
   const intervalHours = Math.max(0, (Number(now) - Date.parse(state.updatedAt)) / 3600000) || null;
   const newlyCollected = tasks.reduce((count, task) => count + Math.max(0, (nextState[task.taskId].collectionCount ?? 0) - (state.entries?.[task.taskId]?.collectionCount ?? 0)), 0);
   const freshnessLosses = tasks.filter(task => task.status !== "complete" && state.entries?.[task.taskId]?.status === "complete").length;
@@ -123,9 +138,11 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
     const prior = nextState[taskId] ?? {};
     const relevant = pages.filter(({ quality }) => quality.periodDays === periodDays || !quality.periodDays)
       .sort((a,b) => Date.parse(b.page.capturedAt) - Date.parse(a.page.capturedAt));
-    const accepted = relevant.find(({ quality }) => quality.searchComplete && quality.periodDays === periodDays);
+    const usable = relevant.filter(({ quality }) => quality.searchComplete && quality.periodDays === periodDays);
+    const accepted = usable.find(({ page }) => payload.researchFirstWindowDays !== 365 ||
+      currentDailyCapture(page, now));
     const latest = relevant[0];
-    const status = accepted ? "complete" : latest?.quality.reasonCodes.includes("capture_stale") ? "refresh" : latest ? "repair" : "pending";
+    const status = accepted ? "complete" : usable.length || latest?.quality.reasonCodes.includes("capture_stale") ? "refresh" : latest ? "repair" : "pending";
     const reasonCodes = accepted ? [] : latest?.quality.reasonCodes ?? [];
     const revision = latest ? hash(`${latest.page.url}:${latest.page.capturedAt}:${latest.quality.reasonCodes.join(",")}`) : prior.lastAttemptRevision;
     const attemptCount = (prior.attemptCount ?? 0) + (revision && revision !== prior.lastAttemptRevision ? 1 : 0);
@@ -139,7 +156,7 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
       lastCollectedAt: iso(accepted?.page.capturedAt) ?? prior.lastCollectedAt ?? null,
       collectionCount: (prior.collectionCount ?? 0) + (accepted && iso(accepted.page.capturedAt) !== prior.lastCollectedAt ? 1 : 0) };
     const url = buildEbayProductResearchUrl(group.query, { dayRange: periodDays });
-    tasks.push({ taskId, query: group.query, periodDays, url, status, reasonCodes,
+    tasks.push({ taskId, query: group.query, periodDays, url, status, reasonCodes, acceptedAt: iso(accepted?.page.capturedAt),
       repairs: accepted ? [] : latest?.quality.repairs ?? [], retryAfter, lane: group.lane, order: group.order,
       evidenceIncomplete: accepted ? !accepted.quality.windowVerified : true,
       evidenceReasonCodes: accepted?.quality.reasonCodes ?? reasonCodes,
@@ -164,5 +181,5 @@ function safeState(entry) {
     lastAcceptedAt: iso(entry.lastAcceptedAt), lastCollectedAt: iso(entry.lastCollectedAt ?? entry.lastAcceptedAt),
     collectionCount: Math.max(0, Number(entry.collectionCount) || 0),
     status: ["complete", "pending", "repair", "refresh"].includes(entry.status) ? entry.status : null,
-    periodDays: [90,365].includes(entry.periodDays) ? entry.periodDays : 90 };
+    periodDays: [30,90,365].includes(entry.periodDays) ? entry.periodDays : 90 };
 }

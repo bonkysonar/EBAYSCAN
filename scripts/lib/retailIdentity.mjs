@@ -45,7 +45,12 @@ export function retailEligibility(find = {}) {
     return { eligible: false, reason: "record_accessory" };
   if (damaged.test(text) || /\/\s*BUMP\s*\//i.test(text)) return { eligible: false, reason: "damaged_stock" };
   if (
-    digital.test(variant) ||
+    (digital.test(variant) && !(
+      find.physicalFormatConfirmed === true &&
+      physicalRecordWithDigitalBonus(variant) &&
+      /\b(?:lp|vinyl)\s*\+\s*mp3$/i.test(variant) &&
+      !digital.test(variant.replace(/\+\s*mp3$/i, ""))
+    )) ||
     (digital.test(title) &&
       !vinyl.test(variant) &&
       !physicalRecordWithDigitalBonus(title))
@@ -86,6 +91,15 @@ export function retailRecordFormat(find = {}) {
   if (nonVinylTitleFormat.test(title)) return "non_vinyl";
   if (vinylFormat.test(`${title} ${structured}`)) return "vinyl";
   return "unknown";
+}
+
+// DeepDiscount uses the label for "vendor" and the album for "title".
+// Require the labeled product credit to agree with the same product's tags.
+export function deepDiscountCredit(html, product) {
+  const matches = [...String(html).matchAll(/\bArtist:\s*<a\b[^>]*\bartist_principals=[^>]*>([^<]+)<\/a>/gi)];
+  const artist = clean(matches[0]?.[1]);
+  return matches.length === 1 && artist && Array.isArray(product.tags) && product.tags.map(clean).includes(artist)
+    ? artist : null;
 }
 
 export function shopifyIdentity(product, variant = {}, source = {}) {
@@ -176,6 +190,22 @@ export function shopifyIdentity(product, variant = {}, source = {}) {
     artist = parts[0];
     title = parts.slice(1, endsInVariant ? -1 : undefined).join(" - ");
   }
+  // Waxwork lists the composer and preorder notices in the introduction.
+  // Only accept a direct credit for this exact title, never other film credits.
+  const introduction = sourceId === "waxwork-records"
+    ? clean(product.description || product.body_html).slice(0, 450) : "";
+  const credit = introduction.match(/\boriginal motion picture (?:soundtrack|score) by ([\p{L}’'-]+(?:\s+[\p{L}’'-]+){1,4})\s*\./iu);
+  const composer = artist === "Unknown Artist" && rawTitle && credit &&
+    (" " + introduction.slice(0, credit.index).trimEnd()).toLowerCase().endsWith(" " + rawTitle.toLowerCase())
+    ? credit[1] : null;
+  if (composer) {
+    artist = composer;
+    title = rawTitle;
+  }
+  if (sourceId === "deep-discount") {
+    artist = taggedArtist || "Unknown Artist";
+    title = rawTitle;
+  }
   const formatText = [
     rawTitle,
     variant.title,
@@ -201,9 +231,9 @@ export function shopifyIdentity(product, variant = {}, source = {}) {
     ...newburyPressingMetadata(product, variant, sourceId, tags, physicalFormatConfirmed),
     physicalFormatConfirmed,
     identityStatus: explicitArtist ? "resolved" : "unresolved",
-    identitySource: taggedArtist
+    identitySource: composer ? "retailer_composer_credit" : taggedArtist
       ? "retailer_artist_tag"
-      : knownArtist
+      : knownArtist && sourceId !== "deep-discount"
         ? "retailer_vendor"
         : explicitArtist
           ? "title_structure"
@@ -218,7 +248,8 @@ export function shopifyIdentity(product, variant = {}, source = {}) {
           : /\b(?:box\s*set|boxset)\b/i.test(rawTitle)
             ? "box_set"
             : "LP",
-    preorder: /\bpre[ -]?order\b/i.test(`${rawTitle} ${variant.title ?? ""} ${tags}`),
+    preorder: /\bpre[ -]?order\b/i.test(`${rawTitle} ${variant.title ?? ""} ${tags}`) ||
+      /\b(?:pre|back)[ -]?order\b/i.test(introduction),
     releaseDate: product.release_date ?? null,
   };
 }

@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   color-scheme: light;
   font-family: "Aptos", "Segoe UI", sans-serif;
   --ink: #151515;
@@ -18,6 +18,9 @@
 * { box-sizing: border-box; }
 
 .top-deals-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+.album-research-leads { margin: .8rem 0; }
+.album-research-leads summary { cursor: pointer; }
+.album-research-leads li { margin-block: .45rem; }
 .picks-panel { --accent: #245841; background: var(--panel); border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: 12px; overflow: hidden; }
 .picks-sales { --accent: #81452a; }
 .picks-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem .8rem; border-bottom: 1px solid var(--line); }
@@ -3648,3 +3651,22 @@ input[type="radio"] {
   margin: 0.5rem 0 1rem;
   font-family: monospace;
 }
+
+.daily-scanner-health {
+  margin: 0 0 1rem;
+  padding: .85rem 1rem;
+  border: 1px solid #85949b66;
+  border-left: 4px solid #607d8b;
+  border-radius: 9px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 1.2rem;
+  row-gap: .45rem;
+  font-size: .9rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.daily-scanner-health[data-tone="warn"] { border-left-color: #d68425; background: #edac3d12; }
+.daily-scanner-health[data-tone="good"] { border-left-color: #09815c; background: #0889650c; }
+.daily-scanner-health small { font-size: .82rem; opacity: .85; }

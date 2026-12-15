@@ -88,7 +88,7 @@ export function researchProgress(draft, checkpoint = {}, now = new Date()) {
     const entry = entries.get(plan.findId);
     // Collection completion and per-pressing sold validation are separate.
     // Require fresh observed controls, dates and pagination for every query.
-    const complete = researchCheckpointComplete(plan, entry, now);
+    const complete = researchCheckpointComplete(plan, entry, now, draft.researchFirstWindowDays);
     if (complete) counts.completed++;
     if (!complete) {
       const failed = (entry?.runs ?? []).some((run) => run.error || ["failed", "blocked", "unavailable"].includes(run.status));
@@ -105,7 +105,7 @@ export function researchProgress(draft, checkpoint = {}, now = new Date()) {
   }
   const outsidePlan = Math.max(0, allPlans.length - plans.length);
   const complete = plans.length > 0 && counts.completed === plans.length && counts.failed === 0 && counts.pending === 0 && outsidePlan === 0;
-  return { ...counts, excluded: selection.excluded.length, selected: plans.length + selection.excluded.length, coverage: selection.excluded.length ? "partial" : "complete", limit: plans.length, outsidePlan, complete, status: !plans.length ? "not_needed" : complete ? "complete" : "incomplete" };
+  return { ...counts, excluded: selection.excluded.length, selected: plans.length + selection.excluded.length, coverage: !complete || selection.excluded.length ? "partial" : "complete", limit: plans.length, outsidePlan, complete, status: !plans.length ? "not_needed" : complete ? "complete" : "incomplete" };
 }
 
 export function assertResearchReady(progress, queue = {}) {

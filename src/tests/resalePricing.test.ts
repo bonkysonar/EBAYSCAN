@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { evaluateOpportunity } from "../lib/arbitrage/evaluateOpportunity.mjs";
 import { consideration } from "../lib/arbitrage/decisionList.mjs";
+import { annualEvidence } from "./annualDemandFixture";
 
 const now = "2026-10-01T12:00:00Z";
 const fixture = (): any => ({
@@ -21,6 +22,17 @@ const fixture = (): any => ({
 });
 
 describe("sold-backed competitive resale pricing", () => {
+  it("applies the six-dollar floor to one record delivered, down to the cent", () => {
+    const check = (price: number, inboundShipping?: number) => {
+      const input = fixture();
+      return evaluateOpportunity({ ...input, purchasePrice: price, costs: { taxAmount: 0, inboundShipping },
+        soldEvidence: { ...input.soldEvidence, ...annualEvidence(now, 17, 74), unitsSold365Days: 74 } }, {}, now);
+    };
+    expect(check(10, 1).gates.annualDemand).toBe(true);
+    expect(check(10.01, 1)).toMatchObject({ gates: { annualDemand: false }, recommendedStrategy: null });
+    expect(check(11, undefined).reasonCodes).toContain("LANDED_COST_UNVERIFIED");
+    expect(check(17, undefined).reasonCodes).toContain("ANNUAL_PRICE_GAP_TOO_SMALL");
+  });
   it("shows a realistic target and its lower-priced downside without automatic BUY", () => {
     const result = evaluateOpportunity(fixture(), {}, now);
     expect(result.conservativeResalePrice).toBe(49);
@@ -33,7 +45,8 @@ describe("sold-backed competitive resale pricing", () => {
     // still prevents an automatic buy under the ordinary strategy gates.
     expect(result.reasonCodes).not.toContain("LOWEST_ACTIVE_PRICE_BELOW_RETURN_TARGET");
     expect(result.decision).not.toBe("BUY");
-    expect(consideration(result, Date.parse(now)).qualifies).toBe(true);
+    expect(consideration(result, Date.parse(now)).qualifies).toBe(false);
+    expect(result.reasonCodes).toContain("ANNUAL_LISTING_RESEARCH_NEEDED");
     expect(evaluateOpportunity(result, {}, now)).toEqual(result);
   });
   it("never raises a valuation above sold evidence", () => {

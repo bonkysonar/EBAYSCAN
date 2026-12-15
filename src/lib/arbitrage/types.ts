@@ -86,6 +86,10 @@ export type ArbitrageCostLedger = {
 };
 
 export type ArbitrageSoldEvidence = {
+  annualListingBenchmark?: {
+    startDate: string; endDate: string; capturedAt: string; maxListingUnits: number;
+    listingUnits: number | null; averageSoldPrice: number | null;
+  } | null;
   albumMatchConfirmed?: boolean;
   albumMismatchReasons?: string[];
   artistMatchConfirmed?: boolean;
@@ -109,6 +113,9 @@ export type ArbitrageSoldEvidence = {
   unitsSold365Days?: number | null;
   unitsSold1095Days?: number | null;
   observedWindow?: { startDate: string; endDate: string } | null;
+  observedWindows?: Partial<Record<30 | 90 | 365, {
+    startDate: string; endDate: string; capturedAt: string; windowCountIsLowerBound?: boolean;
+  }>> | null;
   windowCountIsLowerBound?: boolean;
   velocityEvidence?:
     | "aggregate_last_sale_only"
@@ -181,6 +188,11 @@ export type ArbitrageSettings = {
 };
 
 export type ArbitrageFind = {
+  requireFastTurn?: boolean;
+  sourceRemainingQuantity?: number | null;
+  sourceCompetingQuantity?: number | null;
+  sourceReportedSold?: number | null;
+  crossListedMusic?: boolean;
   checkoutQuote?: {
     captureMethod: "visible_browser"; capturedAt: string; productUrl: string; variantId: string;
     currency: "USD"; quantity: number; unitPrice: number; subtotal: number; shipping: number; tax: number; total: number;
@@ -195,7 +207,7 @@ export type ArbitrageFind = {
   historicalResalePrice?: number | null;
   activeResaleCap?: number | null;
   resalePricingScenario?: {
-    basis: "sold_and_active_lower_quartile" | "lowest_active_undercut";
+    basis: "sold_and_active_lower_quartile" | "lowest_active_undercut" | "fast_turn_price_cap";
     activeResaleCap: number | null; resalePrice: number | null; lowestActivePrice: number | null;
     quoteCount: number; lowestPriceNetProfit: number | null; lowestPriceRoiRatio: number | null;
     doubleLpShippingAllowance: number | null;
@@ -459,7 +471,10 @@ export type ArbitrageScoredFind = ArbitrageFind & {
   evaluationVersion: number;
   estimatedMargin: number | null;
   expectedNetProfit: number | null;
+  inventoryCoverageDays?: number | null;
   gates: {
+    annualDemand?: boolean;
+    fastTurn?: boolean;
     activeEvidence: boolean;
     demand: boolean;
     economics: boolean;

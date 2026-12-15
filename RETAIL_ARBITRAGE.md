@@ -2,7 +2,19 @@
 
 This guide describes the record-buying workflow used by the Retail Arbitrage and Site-wide Sales pages.
 
-## Daily discovery refresh (September 29, 2026)
+## Scheduled daily scan
+
+The primary and repair workers use `scripts/runDailyRetailSupervisor.mjs run`. See [the daily operations guide](DAILY_RETAIL_OPERATIONS.md) for the three-attempt budget, hosted readback and outage delivery.
+
+## Local discovery and research
+
+`node scripts/runRetailWorkflow.mjs --dailyDeals` saves one local discovery cohort per Pacific calendar day. Repeating the command returns the saved context. The daily budget is three albums across Walmart, Target, eBay (including Bullseye Deals), two deal publishers, Blue Note and uDiscover. Publisher searches include Amazon, Walmart and Target vinyl. A feed price needs exact retailer verification. A reachable page with zero usable products provides no catalog coverage.
+
+Open the generated Seller Hub queries in the authorized browser. Start with the last 365 days, Sold, New, Vinyl Records, US marketplace. At least one matching listing must have sold 20 copies. The lowest average item price among qualifying listings sets the ceiling. Landed cost (including acquisition tax and shipping) must be at least $6 below it. Existing profit, fees, outbound postage, supply and return requirements still apply. An incomplete annual table or unknown shipping cannot qualify a buy. Use a recent window and active checks only for an offer with room to pass. Generated US-dollar benchmarks expire after six hours.
+
+Use `--resume=<context>` for unfinished research and `--finish=<context>` for local validation. A validated daily context returns its existing final on replay. If Seller Hub is unavailable, keep the discovery draft and report research pending. A local result does not update the hosted dashboard.
+
+## Broad and manual discovery
 
 The October 28 recovery supersedes the older unlimited-cohort procedure: see `RETAIL_RECOVERY.md`. Daily sale-radar research now selects 12 distinct albums, reserves a third of capacity for recent deal events, and preserves unselected discovery in the private draft. All required searches and edition reviews for that selected cohort must finish; archived offers do not block new price discovery. Explicit comprehensive scans remain diagnostic opt-ins. The independent Fresh deal leads panel reads current publisher feeds without waiting for a researched publication, and labels every item as unverified.
 

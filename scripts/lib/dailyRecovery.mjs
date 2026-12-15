@@ -1,0 +1,102 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { candidateIdentity } from "./researchExclusions.mjs";
+import { completeResearch } from "../../src/lib/arbitrage/dailyHealth.mjs";
+export const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export const policy = "daily-hunt-v1";
+const day = 86400000;
+export const localReasons = ["filters_unverified", "pagination_incomplete", "duplicate_listings",
+  "listing_identity_missing", "window_unverified", "query_mismatch", "rows_invalid", "capture_conflict", "edition_unresolved"];
+const normalize = value => String(value || "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
+export const albumKey = row => digest([normalize(row.artist), normalize(row.title)]);
+
+export function frozenSelection(draft) {
+  const rows = draft.researchCandidates ?? [];
+  return { policy, runId: draft.runId, createdAt: draft.createdAt,
+    expiresAt: new Date(Date.parse(draft.createdAt) + day / 4).toISOString(),
+    scanner: draft.runManifest?.scannerVersion, requested: draft.runManifest?.requestedSourceIds,
+    selection: rows.map(candidateIdentity), albums: rows.map(albumKey),
+    reserves: (draft.shadowReserves ?? []).map(digest), sources: digest(draft.sourceReports),
+    discovered: draft.discoveryCandidates?.length ?? 0,
+    competition: draft.profitHunt?.competition?.status ?? "not_run" };
+}
+
+// A block is local to an actual generated query or edition. It never grants
+// permission to exclude that offer or claim zero demand. A new worker can
+// probe an unchanged blocker once, after every independent task.
+export function recoveryPlan(plan, state) {
+  if (state.runId !== plan.runId) throw Error("Wrong plan identity");
+  const attempt = state.attempts.at(-1);
+  const history = state.blocks ?? [];
+  const blocked = new Set(history.filter(row => row.attempt === attempt.number).map(row => row.id));
+  const prior = new Set(history.map(row => row.id));
+  const tasks = [
+    ...plan.entries.map(row => ({ id: row.taskId, kind: row.status === "refresh" ? "refresh" :
+      row.status === "repair" ? "repair_capture" : "collect", days: row.periodDays, findIds: row.findIds ?? [row.findId] })),
+    ...plan.editionReviews.map(row => ({ id: row.reviewId, kind: "edition", findIds: [row.findId] })),
+  ];
+  const choices = tasks.filter(task => !blocked.has(task.id))
+    .sort((a,b) => Number(prior.has(a.id)) - Number(prior.has(b.id)));
+  const next = choices[0];
+  return { next: next ? { ...next, strategy: prior.has(next.id) ? "fresh_tab_recheck" :
+    next.kind === "repair_capture" ? "repair_saved_pages" : "observe" } : null,
+    remaining: choices.length, blocked: tasks.length - choices.length, retryLater: plan.retryLater?.length ?? 0 };
+}
+
+export function recordBlockedTask(state, plan, draft, diagnostic, session, owner, now = Date.now()) {
+  const attempt = state.attempts.at(-1);
+  const next = recoveryPlan(plan, state).next;
+  const age = now - Date.parse(diagnostic.observedAt);
+  if (!next || diagnostic.taskId !== next.id || diagnostic.runId !== state.runId || draft.runId !== state.runId ||
+      attempt.endedAt || attempt.owner !== owner || now >= Date.parse(attempt.deadline) ||
+      diagnostic.owner !== owner || session?.ownerThreadId !== owner || !session.ownerToken ||
+      session.workflowRunId !== state.runId || session.phase !== "research" ||
+      !(Date.parse(session.lastVerifiedAt) >= Date.parse(attempt.startedAt)) ||
+      !(age >= 0 && age < 300000 && Date.parse(diagnostic.observedAt) >= Date.parse(attempt.startedAt)) ||
+      !localReasons.includes(diagnostic.reason) || (next.kind === "edition") !== (diagnostic.reason === "edition_unresolved") ||
+      !["before", "after", "action"].every(key => typeof diagnostic[key] === "string" && diagnostic[key].trim().length >= 4) ||
+      diagnostic.recoveryAttempted !== true)
+    throw Error("Need fresh verified recovery evidence for the next owned task");
+  const offers = draft.researchCandidates.filter(row => next.findIds.includes(row.id)).map(candidateIdentity);
+  if (!offers.length) throw Error("Foreign task identity");
+  const row = { id: next.id, attempt: attempt.number, offers, reason: diagnostic.reason,
+    observedAt: diagnostic.observedAt, evidence: digest(diagnostic), policy,
+    probeAfter: new Date(now + 7 * day).toISOString() };
+  (state.blocks ??= []).push(row);
+  return recoveryPlan(plan, state);
+}
+
+export function suppressedOffers(dir, now) {
+  const counts = new Map();
+  for (const file of existsSync(dir) ? readdirSync(dir) : []) {
+    if (!/^\d{4}-\d\d-\d\d\.json$/.test(file) || Date.parse(file.slice(0, 10)) < now - 9 * day) continue;
+    const state = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    for (const block of state.blocks ?? []) {
+      if (block.policy !== policy || !(Date.parse(block.probeAfter) > now)) continue;
+      for (const offer of block.offers) {
+        const key = digest([block.id, block.reason, offer]);
+        const entry = counts.get(key) ?? { offer, count: 0 };
+        entry.count++;
+        counts.set(key, entry);
+      }
+    }
+  }
+  return new Set([...counts.values()].filter(entry => entry.count >= 2).map(entry => entry.offer));
+}
+
+export function dailyMetrics(final, manifest) {
+  const records = final.finds.filter(row => row.opportunityType !== "sitewide_sale");
+  const full = completeResearch(final.researchProgress, final.researchQueue) &&
+    new Set(manifest?.albums ?? []).size === 3 && manifest.selection.length === 3;
+  return { full, priced: final.researchProgress.validated, unpriced: final.researchProgress.noRows,
+    costVerified: records.filter(row => row.gates?.purchaseOffer && !row.shippingScenario && Number.isFinite(row.costs?.inboundShipping) && Number.isFinite(row.costLedger?.landedCost)).length,
+    buys: records.filter(row => row.decision === "BUY" && row.gates?.fastTurn === true).length,
+    distinct: new Set(manifest?.albums ?? []).size, discovered: manifest?.discovered ?? 0 };
+}
+
+export function missingReceipts(state) {
+  return Boolean((state.proof || state.alert) && (!state.watchdog?.recorded || !state.hostedStatus?.recorded ||
+    (state.proof && (!state.localPublication?.recorded || state.recheckPending)) ||
+    ["pending", "sending"].includes(state.alert?.status)));
+}

@@ -1,5 +1,5 @@
 import { publicDiscoveryUrl } from "../../../scripts/lib/webSaleDiscovery.mjs";
-import { consideration, slowerSaleWithMargin } from "./decisionList.mjs";
+import { consideration } from "./decisionList.mjs";
 import { recordOutcomeForFind, saleOutcomeForCampaign, type ReviewFeedback } from "./reviewFeedback";
 import type { NormalizedSaleCampaign } from "./saleCampaigns";
 import type { RetailCampaignRadarPayload, RetailDealRadarPayload, RetailMarkdownPayload } from "./dealRadar";
@@ -38,13 +38,28 @@ function bestFive(rows: DealPick[]) {
     }).slice(0, 5);
 }
 
-export function topAlbums(finds: ArbitrageScoredFind[], radar: RetailDealRadarPayload | null,
-  feedback: ReviewFeedback, settings: ArbitrageSettings, now: number, markdowns: RetailMarkdownPayload | null = null) {
+export function topAlbums(finds: ArbitrageScoredFind[], feedback: ReviewFeedback, settings: ArbitrageSettings, now: number) {
+  const rows: DealPick[] = [];
+  for (const find of finds) {
+    const sold = find.soldEvidence?.annualListingBenchmark;
+    const url = publicDiscoveryUrl(find.sourceUrl);
+    if (!url || !sold?.averageSoldPrice || !fresh(sold.capturedAt, now, 6) || !fresh(find.activeEvidence?.capturedAt, now, 6) ||
+        !fresh(find.soldEvidence?.capturedAt, now, 6) || find.decision !== "BUY" || !find.gates.annualDemand ||
+        !consideration(find, now, settings).qualifies || find.dismissedAt || find.learningSuppressed || recordOutcomeForFind(feedback, find)) continue;
+    const landed = find.costLedger.landedCost;
+    rows.push({ ...albumIdentity(find.artist, find.title), url, source: find.purchaseRetailerName || find.sourceName,
+      value: dollars.format(landed) + " landed", checked: sold.capturedAt, tier: 0, score: find.expectedNetProfit!,
+      terms: `${sold.listingUnits} sold in one listing over 365 days · ${dollars.format(sold.averageSoldPrice)} average sold · ${dollars.format(sold.averageSoldPrice - landed)} spread · ${dollars.format(find.expectedNetProfit!)} est. net` });
+  }
+  return bestFive(rows);
+}
+
+export function retailAlbumLeads(finds: ArbitrageScoredFind[], radar: RetailDealRadarPayload | null,
+  feedback: ReviewFeedback, now: number, markdowns: RetailMarkdownPayload | null = null) {
   const rows: DealPick[] = [];
   const excluded = new Set<string>();
   const unprofitablePrices = new Map<string, number>();
   for (const find of finds) {
-    const album = albumIdentity(find.artist, find.title);
     const url = publicDiscoveryUrl(find.sourceUrl);
     if (!url) continue;
     if (find.dismissedAt || find.learningSuppressed || recordOutcomeForFind(feedback, find)) {
@@ -56,15 +71,6 @@ export function topAlbums(finds: ArbitrageScoredFind[], radar: RetailDealRadarPa
       find.expectedNetProfit != null && find.expectedNetProfit <= 0 && !find.currencyConversionRequired) {
       unprofitablePrices.set(url, find.purchasePriceUsd ?? find.purchasePrice);
     }
-    const review = consideration(find, now, settings);
-    const slow = slowerSaleWithMargin(find, now, settings);
-    if (!review.qualifies && !slow) continue;
-    const profit = find.expectedNetProfit!;
-    const status = slow ? "Slow sales" : find.decision === "BUY" ? "Buy" : "Review";
-    rows.push({ ...album, url,
-      value: dollars.format(find.purchasePriceUsd ?? find.purchasePrice), source: find.purchaseRetailerName || find.sourceName,
-      terms: [status, "+" + dollars.format(profit) + " est. net", Math.round(find.roiRatio! * 100) + "% ROI", ...review.remainingChecks].join(" · "),
-      checked: find.soldEvidence!.capturedAt!, tier: slow ? 2 : find.decision === "BUY" ? 0 : 1, score: profit });
   }
   if (current(markdowns, now) && markdowns?.evidenceScope === "in_stock_retail_markdowns") {
     for (const item of markdowns.items) {

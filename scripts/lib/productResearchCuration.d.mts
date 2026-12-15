@@ -38,4 +38,5 @@ export function researchCheckpointComplete(
   planEntry: ResearchPlanEntry,
   entry: any,
   now?: Date,
+  firstWindowDays?: number,
 ): boolean;

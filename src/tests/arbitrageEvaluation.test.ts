@@ -43,7 +43,11 @@ function validatedFind(overrides: Partial<ArbitrageFind> = {}): ArbitrageFind {
       conservativeResalePrice: 40,
       latestSaleDate: "2026-07-12",
       matchConfidence: "high",
-      source: "local-own-sales-history",
+      source: "ebay-product-research",
+      velocityEvidence: "verified_window_totals",
+      observedWindow: { startDate: "2026-04-16", endDate: "2026-07-15" },
+      annualListingBenchmark: { startDate: "2025-07-15", endDate: "2026-07-15", capturedAt: "2026-07-15T10:00:00Z",
+        maxListingUnits: 30, listingUnits: 30, averageSoldPrice: 40 },
       status: "validated",
       unitsSold30Days: 5,
       unitsSold90Days: 12,
@@ -153,6 +157,7 @@ describe("canonical arbitrage evaluation", () => {
     expect(result.decision).toBe("BUY");
     expect(result.candidateTier).toBe("A");
     expect(result.gates).toEqual({
+      annualDemand: true,
       activeEvidence: true,
       demand: true,
       economics: true,
@@ -325,7 +330,7 @@ describe("canonical arbitrage evaluation", () => {
     });
   });
 
-  it("keeps a profitable slow mover on WATCH only when it is close to the higher-margin option", () => {
+  it("withholds a purchase target for a profitable slow mover with only two annual sales", () => {
     const result = evaluateOpportunity(
       validatedFind({
         // Explicit allowance keeps the fixture $1.13 below its $15 floor.
@@ -347,11 +352,11 @@ describe("canonical arbitrage evaluation", () => {
       NOW,
     );
 
-    expect(result.decision).toBe("WATCH");
+    expect(result.decision).toBe("REJECT");
     expect(result.gates.economics).toBe(true);
     expect(result.gates.demand).toBe(false);
     expect(result.reasonCodes).toContain("DEMAND_GATE_FAILED");
-    expect(result.reasonCodes).toContain("SLOW_DEMAND_HIGH_MARGIN_WATCH");
+    expect(result.reasonCodes).toContain("ANNUAL_LISTING_RESEARCH_NEEDED");
     expect(
       result.strategyOptions.find((option) => option.id === "high_margin"),
     ).toMatchObject({

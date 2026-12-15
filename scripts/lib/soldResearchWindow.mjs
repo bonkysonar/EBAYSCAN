@@ -82,6 +82,7 @@ export function mergeResearchSoldEvidence(existing, research, capturedAt) {
     existing?.source === "local-own-sales-history";
   if (oldDated && !recent) return {
     ...existing,
+    annualListingBenchmark: research.annualListingBenchmark ?? null,
     unitsSold1095Days: research.aggregatePeriodDays >= 1095
       ? research.aggregateUnitsSold : existing.unitsSold1095Days ?? null,
   };
@@ -101,6 +102,7 @@ export function mergeResearchSoldEvidence(existing, research, capturedAt) {
     unitsSold1095Days: research.aggregatePeriodDays >= 1095 ? research.aggregateUnitsSold : null,
     observedWindow: research.observedWindow ?? null,
     observedWindows: research.observedWindows ?? null,
+    annualListingBenchmark: research.annualListingBenchmark ?? null,
     windowCountIsLowerBound: research.windowCountIsLowerBound === true,
     velocityEvidence: research.velocityStatus === "verified_window_totals"
       ? "verified_window_totals" : recent ? "dated_transactions" : "aggregate_last_sale_only",

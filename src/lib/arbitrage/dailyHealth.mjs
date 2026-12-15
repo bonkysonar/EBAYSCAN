@@ -1,0 +1,48 @@
+export const TRIAL_START = "2026-12-16";
+export const TRIAL_END = "2027-01-14";
+const zone = "America/Los_Angeles";
+const dayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+const timeFormat = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+export const pacificDay = value => Number.isFinite(+new Date(value)) ? dayFormat.format(new Date(value)) : "";
+export const trialDay = day => day >= TRIAL_START && day <= TRIAL_END ? 1 + (Date.parse(day) - Date.parse(TRIAL_START)) / 86400000 : 0;
+export const onTime = (value, day) => pacificDay(value) === day && timeFormat.format(new Date(value)) <= "08:40";
+
+export function completeResearch(progress, queue) {
+  return progress?.complete === true && progress.planned === 3 && progress.completed === 3 &&
+    progress.validated + progress.noRows === 3 && !progress.excluded && !progress.failed && !progress.pending &&
+    !progress.outsidePlan && queue?.offers === 3 && queue.distinctQueries >= 3 &&
+    queue.tasks >= 3 && queue.reused === queue.tasks &&
+    !["repair", "refresh", "pending", "retryLater", "deferred", "editionReviews"].some(key => queue[key] > 0);
+}
+
+export function matchedReport(attempt, report, day) {
+  const proof = report?.publication;
+  return !!proof && attempt?.runId === report.runId && proof.runId === report.runId &&
+    pacificDay(proof.publishedAt) === day && pacificDay(report.createdAt) === day &&
+    ["inputHash", "payloadHash"].every(key => /^[a-f0-9]{64}$/.test(proof[key]) && proof[key] === attempt?.proof?.[key]) &&
+    proof.publishedAt === attempt.proof.publishedAt;
+}
+
+// Compute against the clock on every read, even if no worker started.
+export function dailyHealth(attempt, report, now = Date.now()) {
+  const day = pacificDay(now), clock = timeFormat.format(new Date(now));
+  const current = pacificDay(attempt?.startedAt) === day;
+  const delivered = current && matchedReport(attempt, report, day);
+  const research = current ? attempt.researchProgress : null;
+  const complete = delivered && completeResearch(research, attempt.researchQueue) &&
+    completeResearch(report.latestUpdateResearchProgress ?? report.researchProgress,
+      report.latestUpdateResearchQueue ?? report.researchQueue);
+  const age = Number(now) - Date.parse(attempt?.updatedAt);
+  const status = !current ? clock < "05:45" ? "scheduled" : "missing_start"
+    : attempt.recheckPending ? "readback_pending"
+    : delivered ? complete ? onTime(report.publication.publishedAt, day) ? "verified" : "late" : "partial_research"
+    : attempt.status === "failed" ? attempt.attempt >= 3 ? "failed" : clock >= "08:15" ? "overdue" : "waiting_repair"
+    : ["partial", "published"].includes(attempt.status) ? "readback_pending"
+    : clock >= "08:15" ? "overdue"
+    : !(age >= -300000 && age < 300000) ? "stalled" : "running";
+  return { day, trialDay: trialDay(day), status, current, completed: research?.completed ?? 0,
+    attempts: current ? attempt.attempt ?? 0 : 0, lastPublication: report?.publication?.publishedAt ?? null,
+    lastAcquisition: report?.createdAt ?? null, updatedAt: current ? attempt.updatedAt : null,
+    lastAttempt: current ? attempt.startedAt : null,
+    verified: status === "verified", deadlinePassed: clock >= "08:41" };
+}

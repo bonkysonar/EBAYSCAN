@@ -17,7 +17,7 @@ export function slowerSaleWithMargin(find, now = Date.now(), settings = {}) {
     const age = Number(now) - Date.parse(value);
     return age >= -300000 && age <= 6 * 3600000;
   };
-  return find.decision === "REJECT" && Boolean(find.reasonCodes?.length) &&
+  return find.gates?.annualDemand === true && find.decision === "REJECT" && Boolean(find.reasonCodes?.length) &&
     find.reasonCodes.every(code => ["DEMAND_GATE_FAILED", "SUPPLY_GATE_FAILED"].includes(code)) &&
     retailEligibility(find).eligible && !find.learningSuppressed && !find.currencyConversionRequired &&
     find.retailVerification?.status === "verified" && fresh(find.retailVerification.checkedAt) &&
@@ -62,6 +62,7 @@ export function consideration(find, now = Date.now(), settings = {}) {
   if (find.currencyConversionRequired) return exclude("currency_unverified");
   if (find.expectedNetProfit == null || find.roiRatio == null) return exclude("resale_evidence_missing");
   if (!meetsConsiderationMargin(find, settings)) return exclude("margin_too_thin");
+  if (!find.gates?.annualDemand) return exclude("annual_benchmark_needed");
   if (find.decision === "BUY") return { qualifies: true, remainingChecks };
   if (
     !find.gates?.evidenceFreshness ||
@@ -100,6 +101,7 @@ export function consideration(find, now = Date.now(), settings = {}) {
 }
 
 export const decisionListBlockerLabels = {
+  annual_benchmark_needed: "annual 20-copy listing and $6 spread unverified",
   ineligible_or_rejected: "ineligible or rejected by verified evidence",
   offer_needs_refresh: "retailer offer needs a fresh check",
   currency_unverified: "currency conversion unverified",
