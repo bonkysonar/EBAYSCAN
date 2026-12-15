@@ -258,12 +258,14 @@ async function repair() {
     // An independent worker verifies the website even when the local journal says success.
     try {
       const hosted = await readHostedReport();
-      const exact = hosted?.runId === state.proof.runId && hosted.publication?.inputHash === state.proof.inputHash &&
+      const exact = hosted?.runId === state.proof.runId && hosted.publication?.runId === state.proof.runId &&
+        hosted.publication.publishedAt === state.proof.publishedAt && hosted.publication.inputHash === state.proof.inputHash &&
         hosted.publication?.payloadHash === state.proof.payloadHash;
       const successor = hosted?.runId !== state.proof.runId && hosted?.publication?.runId === hosted?.runId &&
         Date.parse(hosted?.publication?.publishedAt) > Date.parse(state.proof.publishedAt);
       if (exact || successor) {
-        state.independentReadback = { result: exact ? "matched" : "newer_publication", at: new Date().toISOString() };
+        if (exact || state.independentReadback?.result !== "matched")
+          state.independentReadback = { result: exact ? "matched" : "newer_publication", at: new Date().toISOString() };
         state.recheckPending = false;
         save();
         return { action: "published", proof: state.proof, independentReadback: state.independentReadback.result };
@@ -319,7 +321,7 @@ async function syncHostedStatus() {
   const startedAt = attempt.startedAt;
   const final = state.proof || state.alert;
   const key = digest([startedAt, runId, status, !!state.recheckPending]);
-  if (final && state.hostedStatus?.recorded && state.hostedStatus.key === key) return state.hostedStatus;
+  if (final && !state.proof && state.hostedStatus?.recorded && state.hostedStatus.key === key) return state.hostedStatus;
   if (!attempt.endedAt && !state.proof && attempt.owner === owner) {
     attempt.heartbeatAt = new Date().toISOString();
     save();
@@ -327,7 +329,12 @@ async function syncHostedStatus() {
   try {
     const read = async () => (await publicationRequest("/api/arbitrage/operations")).json();
     const previous = await read();
-    if (Date.parse(previous.startedAt) > Date.parse(startedAt)) state.hostedStatus = { recorded: true, key, superseded: true };
+    if (state.proof && previous.runId === runId && previous.startedAt === startedAt &&
+        previous.status === status && previous.attempt === attempt.number &&
+        previous.proof?.inputHash === state.proof.inputHash && previous.proof.payloadHash === state.proof.payloadHash &&
+        previous.proof.publishedAt === state.proof.publishedAt && !!previous.recheckPending === !!state.recheckPending) {
+      state.hostedStatus = { recorded: true, key };
+    } else if (Date.parse(previous.startedAt) > Date.parse(startedAt)) state.hostedStatus = { recorded: true, key, superseded: true };
     else {
       await publicationRequest("/api/arbitrage/operations", { method: "POST", body: {
         runId, status, mode: "refresh", startedAt, attempt: attempt.number, proof: state.proof,
@@ -355,7 +362,10 @@ async function work() {
   if (action === "preflight") return { action: "ready", release: verifyRelease(cwd), probes: await runProbes(cwd, true) };
   if (action === "alerts") return { days: outstandingDays() };
   if (action === "run") return run();
-  if (action === "repair") return repair();
+  if (action === "repair") {
+    if (state.proof) verifyRelease(cwd);
+    return repair();
+  }
   if (action === "pulse") {
     live();
     return { action: "heartbeat" };
