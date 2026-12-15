@@ -1334,6 +1334,9 @@ export function selectResearchCandidates(candidates, {
   const ranked = candidates
     .filter(
       (candidate) =>
+        // A cross-listed record remains a discovery lead. The purchase
+        // verifier requires the vinyl category, so keep daily slots open.
+        !(dailySchedule && candidate.crossListedMusic === true) &&
         (!competitionBatch || competitionBatch.has(candidate.id)) &&
         (!demandFirst || fastResearchSignal(candidate, now) ||
           (dailySchedule && candidate.sourceCountry === "US" && candidate.sourceCurrency === "USD" &&

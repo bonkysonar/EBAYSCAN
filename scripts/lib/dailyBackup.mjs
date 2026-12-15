@@ -54,7 +54,7 @@ export function chooseBackup(state, draft, plan, now = Date.now()) {
     const matches = draft.discoveryCandidates.filter(row => row.id === id);
     if (matches.length !== 1) continue;
     const row = matches[0];
-    if (digest(row) !== frozen.reserveHashes[rank] || row.requireFastTurn !== true ||
+    if (digest(row) !== frozen.reserveHashes[rank] || row.requireFastTurn !== true || row.crossListedMusic === true ||
         !row.requiresRetailVerification || row.available === false || row.learningSuppressed ||
         !currentDailyCapture(row, now) || !(row.purchasePrice > 0) || row.sourceCountry !== "US" ||
         row.sourceCurrency !== "USD" || rows.some(r => r.id === id || albumKey(r) === albumKey(row))) continue;
@@ -103,6 +103,24 @@ export function installBackup(state, context) {
     atomicJson(context.checkpointPath,{ ...checkpoint, entries:checkpoint.entries.filter(entry => entry.findId !== blocked.id) });
 }
 
+// The identity and competition steps annotate the working copy after selection.
+// The original reserve must still match its complete frozen hash. Compare all
+// acquisition fields on the working copy, including edition, stock and costs.
+const researchFields = new Set([
+  "researchOrder", "releaseIdentityVersion", "releaseIdentityCheckedAt", "releaseIdentityStatus",
+  "activeEvidence", "activeListingCount", "activeListingCountIsExactMatch", "exactActiveListingCount",
+  "lowestActivePrice", "lowestActivePriceDestinationVerified", "lowestActiveItemPrice",
+  "lowestActiveShippingPrice", "lowestActiveTitle", "lowestActiveUrl",
+  "ebayActiveSearchStatus", "ebayActiveMatchingVersion", "ebayActiveDestinationKey",
+  "ebayActiveProfileKey", "ebayActiveSearchUpdatedAt", "ebayActiveSearchKeyword",
+  "ebayActiveSearchUrl", "ebayActiveSearchVariants", "ebayActiveEditionIdentity",
+  "ebayActiveMatchConfidence", "ebayActiveExcludedSourceListingCount",
+  "ebayActiveRawListingsInspected", "ebayActiveSearchComplete", "ebayActiveListings",
+  "ebayActiveSearchError",
+]);
+const acquisitionHash = row => digest(Object.fromEntries(
+  Object.entries(row).filter(([key]) => !researchFields.has(key))));
+
 export function checkBackupSelection(state, draft) {
   const decision = state.substitution;
   if (!decision) {
@@ -117,7 +135,7 @@ export function checkBackupSelection(state, draft) {
       !draft.replacedOfferId || digest(draft.replacedOfferId) !== decision.blockedId ||
       !reserved || digest(reserved) !== original.reserveHashes[decision.rank] ||
       rows.length !== 3 || rows.some((row,i) => i === index ?
-        digest({ ...row, researchOrder: reserved.researchOrder }) !== digest(reserved) :
+        acquisitionHash(row) !== acquisitionHash(reserved) :
         candidateIdentity(row) !== original.selection[i]) ||
       new Set(rows.map(albumKey)).size !== 3 || rows.some(row => row.id === draft.replacedOfferId))
     throw Error("Backup selection identity conflict");

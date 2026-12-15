@@ -24,6 +24,14 @@ const evaluate = (evidence = {}, extra = {}) => evaluateOpportunity({ ...offer, 
   activeEvidence: active, lowestActivePrice: 42, lowestActivePriceDestinationVerified: true, ...extra }, {}, now);
 
 describe("fast-turn hunt", () => {
+  it("leaves cross-listed discovery leads out of the daily shortlist and competition batch",()=>{
+    const watch={...offer,artist:"Dr. Dre",title:"2001",sourceListingTitle:"Dr. Dre 2001 Vinyl",available:true};
+    const options={profitHunt:true,demandFirst:true,uniqueAlbums:true,limit:3,now,dailySchedule:true};
+    const lead={...watch,id:"lead",crossListedMusic:true,purchasePrice:1};
+    expect(selectResearchCandidates([lead,watch],options).selected.map(x=>x.id)).toEqual(["test"]);
+    expect(selectResearchCandidates([lead],{...options,competitionBatch:new Set(["lead"])}).selected).toEqual([]);
+    expect(selectResearchCandidates([lead],{...options,dailySchedule:false}).selected).toHaveLength(1);
+  });
   it("allows a profitable offer exactly at the 30-day supply boundary with separate recent evidence", () => {
     const value = evaluate();
     expect(value).toMatchObject({ decision: "BUY", inventoryCoverageDays: 30, conservativeResalePrice: 40,

@@ -9,6 +9,14 @@ import {
 } from "../lib/arbitrage/soldResearchLinks.mjs";
 
 describe("arbitrage research normalization", () => {
+  it("omits a series imprint and keeps a single-word soundtrack identifiable", () => {
+    const query = (artist: string, title: string) => buildSoldResearchQueryVariants({artist,title})[0].query;
+    expect(query("Sample Artist", "Ocean Air (Pacific Jazz) LP (Tone Poet Vinyl Series)")).toBe("Sample Artist Ocean Air");
+    expect(query("Sample Artist", "A Story (Pacific Jazz)")).toContain("Pacific Jazz");
+    expect(query("Various Artists","Friends Soundtrack")).toBe("Friends Soundtrack");
+    expect(query("Various Artists","Friends")).toBe("Friends");
+    expect(query("Sample Artist","Friends Soundtrack")).toBe("Sample Artist Friends");
+  });
   it("preserves recovered album names and does not turn a missing artist into a null keyword", () => {
     expect(buildBaseResearchQuery(null, "Pavement Watery Domestic LP")).toBe("Pavement Watery Domestic");
     for (const [artist, title, expected] of [

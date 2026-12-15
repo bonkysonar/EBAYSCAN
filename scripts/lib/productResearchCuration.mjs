@@ -200,7 +200,8 @@ export function bestEvidenceForEntry(
     const queryFailed =
       Boolean(run.error) ||
       ["failed", "unavailable", "blocked"].includes(run.status);
-    const rows = (queryFailed || hasUnresolvedSeriesIdentity(find, run.rows ?? []) ? [] : (run.rows ?? []))
+    const rows = (queryFailed || (run.recheckedPage && !assessSoldCapture(run, now).windowVerified) ||
+      hasUnresolvedSeriesIdentity(find, run.rows ?? []) ? [] : (run.rows ?? []))
       .map(parseProductResearchRow)
       .filter((row) => row.totalSold > 0 && row.avgSoldPrice !== null)
       .map((row) => {

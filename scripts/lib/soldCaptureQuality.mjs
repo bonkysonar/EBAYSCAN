@@ -1,6 +1,6 @@
 import { parseProductResearchRow } from "./productResearchCuration.mjs";
 import { verifiedResearchWindow, verifiedResearchFilters } from "./soldResearchWindow.mjs";
-import { observedSoldRowIdentities } from "./observedSoldRowIdentity.mjs";
+import { observedSoldRowIdentities, confirmedSamePageRedactions } from "./observedSoldRowIdentity.mjs";
 
 export const researchQueryKey = (value) => String(value ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
 export const CAPTURE_REPAIRS = {
@@ -15,7 +15,7 @@ export const CAPTURE_REPAIRS = {
   rows_invalid: "Capture the complete sold table with prices, quantities, dates, and listing links.",
   window_unverified: "Save the actual displayed start/end dates and research timezone.",
   listing_identity_missing: "Capture each listing link. For older annual rows with no visible link, explicitly record that absence and all eight displayed cells.",
-  duplicate_listings: "Remove pagination overlap; each listing must appear once.",
+  duplicate_listings: "Check page boundaries. For identical older rows without links on one page, revisit that entire page and save recheckedPage. Never delete a displayed row.",
   row_date_outside_window: "Check that the saved table belongs to the displayed date window.",
 };
 
@@ -49,14 +49,17 @@ export function assessSoldCapture(page = {}, now = new Date()) {
   if (identities.duplicate) add("duplicate_listings");
   if (invalidRows.length) add("rows_invalid");
   if (window && rows.some(row => Date.parse(row.dateLastSold) < window.start || Date.parse(row.dateLastSold) > window.end)) add("row_date_outside_window");
+  const observed = importable && Boolean(window) && !malformedVisibleRows.length && !issues.includes("row_date_outside_window");
+  const collectionOnly = observed && identities.duplicate && confirmedSamePageRedactions(page, window, now);
   return {
-    version: 1, importable, status: issues.length ? "repair" : "complete",
+    version: 1, importable, status: collectionOnly ? "collected_unpriced" : issues.length ? "repair" : "complete",
     // The search can be fully observed even when eBay redacts a listing.
     // This is completion of collection, never validation of the redacted sale.
-    searchComplete: importable && Boolean(window) && !identities.duplicate && !malformedVisibleRows.length && !issues.includes('row_date_outside_window'),
+    ...(collectionOnly ? { collectionOnly: true } : {}),
+    searchComplete: observed && (!identities.duplicate || collectionOnly),
     periodDays: window?.duration ?? (Number(page.periodDays ?? url?.searchParams.get("dayRange")) || null),
     windowVerified: issues.length === 0, rowCount: rows.length,
-    reasonCodes: issues, repairs: issues.map(code => CAPTURE_REPAIRS[code]),
+    reasonCodes: issues, repairs: collectionOnly ? [] : issues.map(code => CAPTURE_REPAIRS[code]),
   };
 }
 
