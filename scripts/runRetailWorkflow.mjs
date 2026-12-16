@@ -186,7 +186,7 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
       cadence.rotation = offset + 4;
       atomicJson(cadencePath, cadence);
     }
-    const scanArgs = recovery?.scanArgs ?? ["scripts/runRetailArbitrageScan.mjs", "--skipUpload", ...(dailyDeals ? ["--profitHunt", "--dailySchedule", "--skipEbaySync", "--outputDir=exports/arbitrage-finds"] : ["--skipActiveEnrichment"])];
+    const scanArgs = recovery?.scanArgs ?? ["scripts/runRetailArbitrageScan.mjs", "--skipUpload", ...(dailyDeals ? ["--profitHunt", "--dailySchedule", "--outputDir=exports/arbitrage-finds"] : ["--skipActiveEnrichment"])];
     if (dailyDeals) scanArgs.push("--maxResearchPoolSize=3", "--fetchRetries=1", "--fetchTimeoutMs=7000",
       "--genericMaxPages=2", "--discoveryDetailLimit=8", "--walmartMaxPages=1", "--walmartAvailabilityDetailLimit=4",
       "--ebayPurchaseMaxLanes=12", "--ebayPurchaseMaxPagesPerLane=1", "--ebayPurchaseMaxDetailRequests=48",

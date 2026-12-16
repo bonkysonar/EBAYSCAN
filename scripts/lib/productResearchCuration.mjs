@@ -1,6 +1,6 @@
 import { currentDailyCapture } from "./soldCaptureQuality.mjs";
 import { verifiedWindowSales, verifiedResearchWindow } from "./soldResearchWindow.mjs";
-import { normalizedGtin } from "./normalizedGtin.mjs";
+import { pressingFacts, pressingConflict } from "../../src/lib/arbitrage/pressingIdentity.mjs";
 import { annualListingBenchmark } from "../../src/lib/arbitrage/annualDemand.mjs";
 import { retailEligibility, hasResearchableRetailIdentity } from "./retailIdentity.mjs";
 import { verifiedSoldItemIdentity } from "./soldItemIdentity.mjs";
@@ -377,10 +377,6 @@ export function resetPressingActiveEvidence(find) {
 
 export function productResearchRowMatchScore(find, rowTitleValue) {
   const rowTitle = cleanText(rowTitleValue);
-  if (find.requireFastTurn && normalizedGtin(find.barcode)) {
-    const codes = (rowTitle.match(/\b\d{12,14}\b/g) ?? []).map(normalizedGtin).filter(Boolean);
-    if (codes.some(code => code !== normalizedGtin(find.barcode))) return 0;
-  }
   // Quantity of discs in one album is legitimate. A LOT or a list of albums
   // is not an exact single-release comparable, even when title tokens match.
   if (/\b(?:lps?|vinyl|records?|albums?)\s+lot\b|\blot\s+(?:\d+|of)\b/i.test(rowTitle)) return 0;
@@ -405,6 +401,14 @@ export function productResearchRowMatchScore(find, rowTitleValue) {
     `${find.sourceListingTitle || releaseName} ${find.shopifyVariantTitle || find.variantTitle || ""} ${find.retailEditionText ?? ""}`, releaseName,
   );
   const rowEdition = extractEditionIdentity(rowTitle, releaseName);
+  const expected = pressingFacts(originalCandidateText, find.barcode);
+  const actual = pressingFacts(rowTitle);
+  if (pressingConflict(expected, actual, sameDistinctiveVariant(candidateEdition, rowEdition))) return 0;
+  const sameCode = expected.codes.length === 1 && expected.codes[0] === actual.codes[0];
+  if (candidateEdition.retailerExclusive !== rowEdition.retailerExclusive &&
+      !(sameCode && candidateEdition.retailerExclusive && !rowEdition.retailerExclusive)) return 0;
+  if (find.requireFastTurn && candidateEdition.format !== rowEdition.format &&
+      ![candidateEdition.format, rowEdition.format].every(format => !format || format === "1lp")) return 0;
   if (find.retailEditionText && !candidateEdition.colors.length && !candidateEdition.signals.length) return 0;
   const candidateColors = candidateEdition.colors.filter((color) => color !== "black");
   const rowColors = rowEdition.colors.filter((color) => color !== "black");
@@ -643,7 +647,8 @@ function withoutLeadingArtist(value, artist) {
 }
 
 function identityTerms(value, find = {}) {
-  let text = cleanText(value).toLowerCase().replace(/\bblue\s+note\b/g, " ");
+  let text = cleanText(value).toLowerCase().replace(/\bblue\s+note\b/g, " ")
+    .replace(/\b(?:anniv|anni|ann)\b/g, "anniversary");
   for (const releasePart of [find.artist, normalizeCanonicalResearchTitle(find.title || "")]) {
     const tokens = String(releasePart || "").toLowerCase().match(/[a-z0-9]+/g) || [];
     if (tokens.length) text = text.replace(new RegExp(`\\b${tokens.join("[^a-z0-9]+") }\\b`, "gi"), " ");
@@ -699,7 +704,7 @@ function hasUnconfirmedPressing(candidate, row) {
     /\b(?:tone\s+poet)\b/i,
     /\bclassic\s+records\b/i, /\bhalf[-\s]?speed\b/i,
     /\bbonus\s+tracks?\b/i,
-    /\b(?:anniversary|anniv|anni)\b/i,
+    /\b(?:anniversary|anniv|anni|\d+(?:th|rd|st|nd)?\s+ann)\b/i,
   ];
   if (markers.some((marker) => marker.test(row) && !marker.test(candidate))) return true;
   const oldPressYear = row.match(/\b(?:19[5-9]\d)\b/g) ?? [];

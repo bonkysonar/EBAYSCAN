@@ -73,7 +73,7 @@ const researchMemory = existsSync(memoryPath)
 const browserPath = resolve(workspace, "exports/arbitrage-finds/browser-source-observations.json");
 const browserCaptures = existsSync(browserPath) ? JSON.parse(readFileSync(browserPath, "utf8")) : {};
 const localIndexPath = resolve(workspace, process.env.RETAIL_SOLD_INDEX_PATH || "exports/sold-history/sold-comps-index.json");
-const localIndex = payload.soldHistorySync?.status !== "invalid_index" && existsSync(localIndexPath) ? JSON.parse(readFileSync(localIndexPath, "utf8")) : null;
+const localIndex = payload.soldHistorySync?.current !== false && payload.soldHistorySync?.status !== "invalid_index" && existsSync(localIndexPath) ? JSON.parse(readFileSync(localIndexPath, "utf8")) : null;
 const marketplaceCapturesPath = resolve(workspace, "exports/arbitrage-finds/browser-product-research.json");
 const marketplaceCaptures = existsSync(marketplaceCapturesPath) ? JSON.parse(readFileSync(marketplaceCapturesPath, "utf8")) : {};
 const marketplaceDemand = createMarketplaceAlbumDemandIndex(marketplaceCaptures, curatedAt);
@@ -190,7 +190,7 @@ const finalPayload = {
   curatedAt,
   evaluatedAt: curatedAt,
   finds: payload.profitHunt ? finds.map(({ historySearchAlbum, researchDemand, researchPriority,
-    sellerHistoryMatch, researchScreen, discoveredByLanes, ...published }) => published) : finds,
+    sellerHistoryMatch, researchScreen, dailyPriceCheck, discoveredByLanes, ...published }) => published) : finds,
   phase: "final",
   publicationStatus: "final",
   runId,

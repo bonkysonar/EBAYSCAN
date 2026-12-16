@@ -3,6 +3,7 @@ import {
   extractEditionIdentity,
 } from "../../src/lib/arbitrage/activeEbayMatching.mjs";
 import { createAlbumDemandIndex, ownSaleMatchesAlbum } from "./albumDemand.mjs";
+import { pressingFacts, pressingConflict } from "../../src/lib/arbitrage/pressingIdentity.mjs";
 
 const localDemandIndexes = new WeakMap();
 
@@ -163,8 +164,10 @@ function confirmCandidateEdition(candidate, comp, records) {
     };
   }
 
+  const facts = profile?.pressing ?? pressingFacts([candidateText,candidate.title,candidate.shopifyVariantTitle].join(" "),candidate.barcode);
   const matchedRecords = titledRecords.filter(
     (record) =>
+      !pressingConflict(facts, pressingFacts(record.title, record.barcode)) &&
       extractEditionIdentity(
         record.title,
         fullIdentityBaseline,

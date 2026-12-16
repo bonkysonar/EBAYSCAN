@@ -1,6 +1,7 @@
 import { isMarketplaceNonRecordTitle, isRecordArtworkMerchandiseTitle } from "./marketplaceProductClassification.mjs";
 import { buildBaseResearchQuery, normalizeResearchArtist, normalizeResearchTitle } from "./soldResearchLinks.mjs";
 import { retailEligibility } from "../../../scripts/lib/retailIdentity.mjs";
+import { pressingFacts, pressingConflict } from "./pressingIdentity.mjs";
 
 const BLOCKED_PRODUCT_PATTERN =
   /\b(?:(?:\d+\s*)?cd|compact\s+disc|hoodie|shirt|t-shirt|tee\b|sweatshirt|trading\s+card|cassette|dvd|blu-ray|book|poster|slipmat|koozie|pizza\s+cutter|turntable|speaker|stylus|cartridge|tote|handbag|purse|shoulder\s+bag|messenger\s+bag|charger|cable|shampoo|conditioner|grocery|snack|food|hat|socks|pin|patch|sticker|gift\s+card|coupon|digital\s+download|bundle|lot of)\b/i;
@@ -88,7 +89,7 @@ const EDITION_SIGNAL_PATTERNS = [
   ["series-music-matters", /\bmusic\s+matters\b/i],
   ["series-analogue-productions", /\banalogue\s+productions\b/i],
   ["series-mobile-fidelity", /\b(?:mofi|mobile\s+fidelity)\b/i],
-  ["anniversary", /\banniversary\b/i],
+  ["anniversary", /\b(?:anniversary|anniv|anni|\d+(?:th|rd|st|nd)?\s+ann)\b/i],
   ["box-set", /\bbox\s*set\b/i],
   ["deluxe", /\bdeluxe\b/i],
   ["etched", /\betched\b/i],
@@ -148,11 +149,15 @@ export function buildActiveSearchProfile(find) {
   const exclusionKey = excludedItemIdentityTokens.length
     ? `::exclude=${excludedItemIdentityTokens.join(",")}`
     : "";
+  const pressing = pressingFacts([rawSourceText, find.title, shopifyVariantTitle, find.retailEditionText].join(" "), find.barcode);
+  const pressingKey = pressing.volume || pressing.codes.length || pressing.counts.length || pressing.anniversary
+    ? "::" + JSON.stringify(pressing) : "";
   return {
     artist,
     edition,
+    pressing,
     excludedItemIdentityTokens,
-    key: `${primary.toLowerCase()}::${edition.key}${exclusionKey}`,
+    key: `${primary.toLowerCase()}::${edition.key}${pressingKey}${exclusionKey}`,
     primary,
     title,
     variants: variantList,
@@ -270,6 +275,8 @@ export function matchActiveListing(title, profile) {
   if (expectedArtistTokens.length > 0 && artistCoverage < 0.5) reasons.push("artist-mismatch");
 
   const listingEdition = extractEditionIdentity(listingTitle, `${profile.artist} ${profile.title}`);
+  if (profile.pressing && pressingConflict(profile.pressing, pressingFacts(listingTitle),
+      sameDistinctiveVariant(profile.edition, listingEdition))) reasons.push("pressing-mismatch");
   const editionResult = compareEditionIdentity(profile.edition, listingEdition);
   reasons.push(...editionResult.reasons);
   if (profile.edition.unresolved) reasons.push("retail-edition-unresolved");
@@ -477,7 +484,8 @@ function extractFormat(text) {
 }
 
 function extractRetailerExclusive(text) {
-  if (!/\bexclusive\b/i.test(text)) return null;
+  if (!/\b(?:exclusive|excl?|only at)\b/i.test(text)) return null;
+  text = text.replace(/\bwal[- ]mart\b/gi,"walmart");
   for (const [pattern, id] of RETAILERS) {
     if (text.includes(pattern)) return id;
   }

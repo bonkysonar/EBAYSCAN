@@ -14,7 +14,8 @@ const pin = "worker-release.json";
 const git = (...args) => execFileSync("git", args, { windowsHide: true, encoding: "utf8" }).trim();
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const commit = git("rev-parse","HEAD");
-const paths = ["scripts", "src/lib", "DAILY_RETAIL_OPERATIONS.md", "package.json", "package-lock.json"];
+const paths = ["scripts", "src/lib", "src/server/ebaySoldHistoryApi.ts", "src/server/ebayUserAuth.mjs",
+  "DAILY_RETAIL_OPERATIONS.md", "package.json", "package-lock.json"];
 const allowed = name => (paths.includes(name) || /^(scripts|src\/lib)\//.test(name) || name === pin) &&
   !name.includes("..") && resolve(runner, name).startsWith(runner + sep);
 const fileList = git("ls-tree","-r","--name-only","HEAD","--",...paths).split("\n");

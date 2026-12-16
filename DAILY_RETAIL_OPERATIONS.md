@@ -70,4 +70,14 @@ The scanner and its independent repair schedule run on this PC. Keep the daily s
 
 From the tested, committed checkout, run `node scripts/installDailyRunner.mjs` to preview. The `--install` option verifies the installed files and saves a private rollback manifest. Use `--rollback` from that same commit for an approved rollback. The installer requires an idle worker and leaves credentials, captures and history untouched. The configured machine uses its existing local research session binding. A fresh machine needs an authorized local browser-binding.json in daily-retail-control before any browser work.
 
+## Daily price checks
+
+Each fresh acquisition refreshes sanitized own sales or reuses a successful sync through the last 12 hours. The worker allows two minutes for the optional refresh. A failure is retried at the next acquisition. An index older than 48 hours supplies album leads only. Check the worksheet and report for degraded history. Quote environment values containing a hash character. Never log their values.
+
+Optional private `price-guides.json` beside `sold-comps-index.json` accepts an array of personal or licensed estimates. Each row requires `source` (personal or licensed), valid `barcode` as text, `artist`, `title`, full `edition` text, `condition` (new_sealed), `currency` (USD), numeric `delivered` including shipping and an ISO `asOf` timestamp less than seven days old. Include no other fields or listing data.
+
+The lower comparable estimate affects research order only. Calculator entries are transient. Public Sold, Discogs release searches and archive links are manual cross-checks. Never import restricted prices or pool overlapping archives. Only verified Seller Hub windows qualify under the existing demand, supply and margin rules.
+
+The monitor accepts a weak GET tag matching the identical quoted HEAD tag. Version paths and conditional writes retain the original strong tag. A different or missing GET tag still fails validation.
+
 From the installed runner use the quick-start environment with `preflight` for local release integrity, configuration presence, loopback and transport. Use `status` to inspect a journal without starting work. Run `node scripts/reportRetailTrial.mjs --save` for the daily scorecard. It includes absent days, independent receipts, research completion, repeat share inputs, matches, cost verification and BUY counts. Review the separate incident evidence for duplicate notifications or misses. Do not count days that depend on manual rescue.

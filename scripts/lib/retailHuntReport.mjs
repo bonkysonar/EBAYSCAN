@@ -2,6 +2,7 @@ import { buildCostLedger, defaultArbitrageSettings as defaults } from "../../src
 import { sellingCostsForFormat } from "../../src/lib/arbitrage/resalePricing.mjs";
 import { buildSoldResearchLinks } from "../../src/lib/arbitrage/soldResearchLinks.mjs";
 import { researchTarget, standardStickerLimit } from "./retailHunt.mjs";
+import { guideLinks, priceScreen } from "../../src/lib/arbitrage/priceScreen.mjs";
 
 const escape = value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
@@ -39,7 +40,7 @@ function sourceCoverage(reports) {
 
 // Retail observations only. No eBay listing details, acquisition prices, or
 // active/sold result rows are embedded in this portable local worksheet.
-export function retailHuntReport({ createdAt, offers, sourceReports, intro, competition, title = "Research shortlist" }) {
+export function retailHuntReport({ createdAt, offers, sourceReports, intro, competition, soldHistorySync, title = "Research shortlist" }) {
   const shops = sourceReports.filter(source => source.candidateCount > 0).length;
   const comparison = competition?.status === "checked" && Number.isInteger(competition.reopenedForResearch)
     ? `<section class="values" aria-label="Same offers at both thresholds">
@@ -56,7 +57,7 @@ export function retailHuntReport({ createdAt, offers, sourceReports, intro, comp
     const costs = sellingCostsForFormat(find, defaults) ?? {};
     const scenarios = freight.map(shipping => {
       const adjusted = { ...costs, inboundShipping: costs.inboundShipping ?? shipping };
-      const target = researchTarget({ ...find, costs: adjusted });
+      const target = priceScreen({ ...find, costs: adjusted });
       return { ...target, profits: resale.map(price => buildCostLedger(find.purchasePrice, price, adjusted).expectedNetProfit) };
     });
     const research = buildSoldResearchLinks(find, { productResearchDayRange: 365 })[0];
@@ -69,6 +70,10 @@ export function retailHuntReport({ createdAt, offers, sourceReports, intro, comp
         <div class="sub">${escape(edition)}</div><p>${escape(find.reviewNote ?? "Check the exact pressing, shipping and sales history.")}</p>
         <a href="${escape(url.href)}" rel="noreferrer" target="_blank">Open offer ↗</a>
         ${research ? `<a href="${escape(research.productResearchUrl)}" rel="noreferrer" target="_blank">Annual sold search ↗</a>` : ""}
+        ${research ? guideLinks(research.query,find.barcode).map(([label,href]) =>
+          `<a href="${escape(href)}" rel="noreferrer" target="_blank">${escape(label)} ↗</a>`).join(" ") : ""}
+        ${find.dailyPriceCheck ? `<p>Offer · ${escape(find.dailyPriceCheck.change)} · Margin screen · ${escape(find.dailyPriceCheck.margin)}${find.dailyPriceCheck.own ? " · Own sales" : ""}${find.dailyPriceCheck.guide ? " · Local guide" : ""}</p>` : ""}
+        <p>Annual item average needed <strong class="annual"></strong></p>
       </div>
       <div class="values"><div>Sticker<b>${money(find.purchasePrice)}</b></div><div>Landed<b class="landed"></b></div>
        <div>Resale needed<b class="target"></b></div><div>Scenario net<b class="net"></b></div></div>
@@ -96,6 +101,8 @@ footer{border-top:1px solid #c0c8bd;padding-top:15px}@media(max-width:850px){art
 @media(max-width:480px){main{padding:22px 16px}.values{grid-template-columns:1fr 1fr}label{display:flex;align-items:center;justify-content:space-between;width:100%}}
 </style></head><body><header><main><small>Record Scanner &nbsp; / &nbsp; ${escape(stamp)} PT</small>
 <h1>${escape(title)}</h1><p>${escape(intro || "These are leads for research. No purchase has been approved. Verify the exact edition, seller and checkout costs.")}</p>
+<p>${soldHistorySync ? "Own sales · " + escape(soldHistorySync.status) + (soldHistorySync.current ? " · current" : " · prices withheld") : ""}</p>
+<p>Guide links are for manual comparisons only. Match the pressing, color, volume and LP count. Sales indexed by two archives count once.</p>
 <small>${shops} of ${sourceReports.length} sources returned offers · ${cards.length} retail scenarios · ${offers.filter(row => row.sourceId === "ebay-purchase").length} marketplace leads in the private draft</small></main></header>
 <main>${comparison}${sourceCoverage(sourceReports)}<section><label>Inbound per record<select id="freight">${options(freight, 5)}</select></label>
 <label>What if it sells for<select id="resale">${options(resale, 30)}</select></label>
@@ -145,6 +152,7 @@ for(const row of document.querySelectorAll("article")){
   const costs=JSON.parse(row.dataset.costs)[freight.value],net=costs.profits[resale.value];
   row.querySelector(".landed").textContent=usd(costs.landedCost);
   row.querySelector(".target").textContent=usd(costs.deliveredTarget);
+  row.querySelector(".annual").textContent=usd(costs.annualItemTarget);
   row.querySelector(".net").textContent=usd(net);
   row.querySelector(".net").classList.toggle("loss",net<0);
 }}

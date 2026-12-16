@@ -29,6 +29,7 @@ export function prepareFastHuntFind(find, repeats) {
 // sales for a BUY. Source quantity and lifetime totals have no time window.
 export function fastResearchSignal(find, now = Date.now()) {
   if (find.sourceCountry !== "US" || find.sourceCurrency !== "USD" || !(find.purchasePrice > 0)) return null;
+  if (find.dailyPriceCheck?.margin === "possible") return "exact_price_lead";
   const demand = researchDemand(find);
   const age = new Date(now).getTime() - Date.parse(demand.latestSaleDate);
   if (demand.recentUnits >= 2 && age >= -86400000 && age <= 90 * 86400000)

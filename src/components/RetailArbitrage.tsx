@@ -7,6 +7,7 @@ import {
   decisionListBlockerLabels,
 } from "../lib/arbitrage/decisionList.mjs";
 import { RetailScanStatus } from "./RetailScanStatus";
+import { VinylPriceCheck } from "./VinylPriceCheck";
 import { currentAnnualBenchmark, MIN_SOLD_PRICE_GAP } from "../lib/arbitrage/annualDemand.mjs";
 import { AlbumPicks } from "./TopDeals";
 import { isIndividualRecordFind, replaceWithLatestFinds } from "../lib/arbitrage/individualRecords";
@@ -232,6 +233,7 @@ export function RetailArbitrage() {
   const stats = summarizeFinds(scoredFinds, feedback);
   const decisionDiagnostics = decisionListDiagnostics(scoredFinds, evaluationNow, settings);
   const coverage = summarizeCoverage(latestPayload);
+  const history = latestPayload?.summary?.soldHistorySync;
   const runQuality = latestPayload?.runQuality;
   const selectionDiagnostics = latestPayload?.selectionDiagnostics;
   const sourceOptions = useMemo(
@@ -455,6 +457,14 @@ export function RetailArbitrage() {
         <div className="warning-box">{latestMessage}</div>
       ) : null}
       <RetailScanStatus payload={latestPayload} />
+      {history && typeof history === "object" && "current" in history && "status" in history &&
+        (history.current === false || !["recent","synced"].includes(String(history.status))) ? (
+        <p className="warning-box" role="status">
+          Own sales refresh needs attention. {history.status === "authorization_required" ? "Check the local eBay authorization. " : ""}
+          {history.current ? "The last recent index was used." : "Own sale prices were excluded. Album history can still guide searches."}
+        </p>
+      ) : null}
+      <VinylPriceCheck />
       {queueFilter !== "SLOW_MARGIN" && scoredFinds.some(find =>
         !find.dismissedAt && !recordOutcomeForFind(feedback, find) && slowerSaleWithMargin(find, evaluationNow, settings)) && (
         <button type="button" onClick={() => { setSourceFilter("ALL"); setQueueFilter("SLOW_MARGIN"); }}>
@@ -1389,6 +1399,8 @@ function FindDetail({
               <code>{primarySoldResearch.query}</code>
             </p>
             <SoldResearchActions link={primarySoldResearch} />
+            {find.sourceCountry === "US" && find.sourceCurrency === "USD" &&
+              <VinylPriceCheck key={find.id} find={find} query={primarySoldResearch.query} />}
             {alternateSoldResearch.length ? (
               <details className="arbitrage-research-detail">
                 <summary>
