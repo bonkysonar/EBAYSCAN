@@ -1,5 +1,5 @@
 import { retailEligibility, hasResearchableRetailIdentity } from "./retailIdentity.mjs";
-import { fastResearchSignal, watchedAlbumKey } from "./fastResearch.mjs";
+import { dailySingle, fastResearchSignal, watchedAlbumKey } from "./fastResearch.mjs";
 import { compareDailyPrices } from "./dailyPriceCheck.mjs";
 import { researchDemand } from "./albumDemand.mjs";
 import { compareHuntScreens, huntScreen, unavailableVariant } from "./retailHunt.mjs";
@@ -1337,7 +1337,7 @@ export function selectResearchCandidates(candidates, {
       (candidate) =>
         // A cross-listed record remains a discovery lead. The purchase
         // verifier requires the vinyl category, so keep daily slots open.
-        !(dailySchedule && candidate.crossListedMusic === true) &&
+        !(dailySchedule && (candidate.crossListedMusic === true || dailySingle(candidate))) &&
         (!competitionBatch || competitionBatch.has(candidate.id)) &&
         (!demandFirst || fastResearchSignal(candidate, now) ||
           (dailySchedule && candidate.sourceCountry === "US" && candidate.sourceCurrency === "USD" &&
@@ -1374,7 +1374,10 @@ export function selectResearchCandidates(candidates, {
         Number(undercut.has(left)) - Number(undercut.has(right)) ||
         Number(repeats.has(left)) - Number(repeats.has(right)) ||
         (dailySchedule ? compareDailyPrices(left.dailyPriceCheck,right.dailyPriceCheck) : 0) ||
+        (dailySchedule && profitHunt ? Number(screens.get(right).album && screens.get(right).stocked) -
+          Number(screens.get(left).album && screens.get(left).stocked) : 0) ||
         Number(left.researchPriority === "fresh_offer") - Number(right.researchPriority === "fresh_offer") ||
+        (dailySchedule && profitHunt ? compareDailyTargets(screens.get(left), screens.get(right)) : 0) ||
         (demandFirst ? Number(left.researchPriority === "seller_restock_check") - Number(right.researchPriority === "seller_restock_check") ||
           Math.min(12, b.recentUnits) - Math.min(12, a.recentUnits) ||
           (left.researchPriority === "seller_restock_check"
@@ -1560,6 +1563,13 @@ export function selectResearchCandidates(candidates, {
     return candidate.purchaseOfferVerification === "discovery_lead" &&
       age >= -300000 && age <= 48 * 3600000 && Number(candidate.purchasePrice) <= 30;
   }
+}
+
+// A confirmed retail LP with a much lower required resale is worth checking
+// before an expensive album that only has broad, cross-edition demand.
+function compareDailyTargets(a,b) {
+  const band = screen => Math.floor((screen.target?.deliveredTarget ?? Infinity) / 10);
+  return band(a) - band(b);
 }
 
 function researchEconomics(find, now) {

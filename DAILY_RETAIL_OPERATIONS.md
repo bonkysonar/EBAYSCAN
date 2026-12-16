@@ -80,4 +80,8 @@ The lower comparable estimate affects research order only. Calculator entries ar
 
 The monitor accepts a weak GET tag matching the identical quoted HEAD tag. Version paths and conditional writes retain the original strong tag. A different or missing GET tag still fails validation.
 
+Before freezing the reserve list, verify marketplace identity against the screened offer. Keep the same acquisition, price and active search profile. Omit unresolved reserves. The full frozen hash and post-selection checks remain mandatory. A network failure while obtaining application access permits one retry. An authentication denial or rate limit does not.
+
+For a broad annual search with ambiguous repeated listings, retain the original evidence. When an album title is also a format word, try the exact artist and title phrase from a visible matching listing. Preserve the literal query, date and filters in the capture. The normalized artist and title must remain identical to the plan. Verify every result page. Only the existing importer and quality checks can accept a repair.
+
 From the installed runner use the quick-start environment with `preflight` for local release integrity, configuration presence, loopback and transport. Use `status` to inspect a journal without starting work. Run `node scripts/reportRetailTrial.mjs --save` for the daily scorecard. It includes absent days, independent receipts, research completion, repeat share inputs, matches, cost verification and BUY counts. Review the separate incident evidence for duplicate notifications or misses. Do not count days that depend on manual rescue.

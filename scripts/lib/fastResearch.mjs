@@ -3,6 +3,15 @@ import { watchAlbums } from "./marketplaceHunt.mjs";
 
 const normalize = text => String(text ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
+// Do not spend an album slot on an A/B-side 45. Full albums mastered at
+// 45 RPM and a single LP are legitimate album formats.
+export function dailySingle(find) {
+  const text = [find.sourceListingTitle,find.title,find.shopifyVariantTitle,find.recordFormat].join(" ");
+  if (/\b(?:7\s*(?:["”″]|''|[- ]?inch)|flexi[ -]?disc|b\s*\/\s*w\b|(?:maxi|vinyl|12["”])\s+single\b)/i.test(text)) return true;
+  if (/\b(?:lps?|album)\b/i.test(text)) return false;
+  return /\b(?:45s?|single)\b/i.test(text) || /-b-w-/i.test(find.sourceUrl?.split(/[?#]/)[0] ?? "");
+}
+
 export function watchedAlbumKey(find, albums = watchAlbums) {
   const title = " " + normalize(find.title) + " ";
   const artist = " " + normalize(find.artist) + " ";

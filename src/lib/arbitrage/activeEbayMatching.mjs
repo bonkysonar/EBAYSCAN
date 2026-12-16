@@ -216,6 +216,14 @@ export function releaseTitleMismatch(artist, title, listingTitle) {
   if (!albumWords.length) return false;
   const album = " " + albumWords.join(" ") + " ";
   const listing = " " + words(listingTitle).join(" ") + " ";
+  // A format word can itself be an album. Require the release in title
+  // position, never an artist-only result or a format suffix on another LP.
+  if (artistWords.length && albumWords.length === 1 && /^(?:records?|vinyl|new|\d)$/.test(albumWords[0])) {
+    const credit = artistWords.join(" "), name = albumWords[0];
+    return !listing.includes(" " + credit + " " + name + " ") &&
+      !listing.includes(" " + name + " by " + credit + " ") &&
+      !listing.startsWith(" " + name + " " + credit + " ");
+  }
   const withoutArtist = listing.replace(" " + artistWords.join(" ") + " ", " ");
   if (/\bdemos?\b/.test(album) !== /\bdemos?\b/.test(withoutArtist)) return true;
   const overlapsArtist = albumWords.every(word => artistWords.includes(word)) &&

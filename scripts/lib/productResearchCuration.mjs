@@ -427,12 +427,17 @@ export function productResearchRowMatchScore(find, rowTitleValue) {
   const originalTitleTokens = usefulTokens(
     normalizeCanonicalResearchTitle(find.title || preferredResearchTitle(find)),
   );
-  const titleTokens =
-    originalTitleTokens.length > 0
-      ? originalTitleTokens
-      : usefulTokens(find.researchQuery || find.researchRunQuery);
   const rowTokenList = usefulTokens(rowTitle);
   const rowTokens = new Set(rowTokenList);
+  // These titles survive the explicit title-position check above, though
+  // ordinary tokenization drops format words and single digits.
+  const literal = normalizeCanonicalResearchTitle(find.title ?? "").toLowerCase().trim();
+  if (!originalTitleTokens.length && /^(?:records?|vinyl|new|\d)$/.test(literal) && artistTokens.length) {
+    if (overlapRatio(artistTokens, rowTokens) !== 1 || !/\b(?:vinyl|lp|record)\b/i.test(rowTitle)) return 0;
+    originalTitleTokens.push(literal);
+    rowTokens.add(literal);
+  }
+  const titleTokens = originalTitleTokens.length ? originalTitleTokens : usefulTokens(find.researchQuery || find.researchRunQuery);
   if (titleTokens.length === 0) return 0;
 
   const titleCoverage = overlapRatio(titleTokens, rowTokens);
