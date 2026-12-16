@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { resolve } from "node:path";
-import { getEbayApplicationToken, verifyEbayPurchaseCandidateDetails } from "./lib/ebayPurchaseDiscovery.mjs";
+import { verifyEbayPurchaseCandidateDetails } from "./lib/ebayPurchaseDiscovery.mjs";
+import { identityToken, releaseIdentityVersion as identityVersion } from "./lib/dailyReserves.mjs";
 import { retailEligibility } from "./lib/retailIdentity.mjs";
 import { resolveRetailBarcodeIdentity, RETAIL_BARCODE_IDENTITY_VERSION } from "./lib/retailBarcodeIdentity.mjs";
 import { beginResearchWrite } from "./lib/retailResearchSession.mjs";
@@ -53,7 +54,6 @@ if (localRepairs) {
   payload.localIdentityProgress = { updated: localRepairs, checkedAt: new Date(now).toISOString() };
   writeFileSync(`${path}.tmp`, JSON.stringify(payload, null, 2)); renameSync(`${path}.tmp`, path);
 }
-const identityVersion = 2;
 const queue = pool.filter(find => find.sourceId === "ebay-purchase" &&
   retailEligibility(find.releaseIdentityStatus === 'rejected' ? {...find,physicalFormatConfirmed:undefined} : find).eligible &&
   !(find.releaseIdentityVersion === identityVersion && ["resolved", "unknown", "rejected"].includes(find.releaseIdentityStatus) && now - Date.parse(find.releaseIdentityCheckedAt) >= -300000 && now - Date.parse(find.releaseIdentityCheckedAt) < 24 * 3600000));
@@ -61,7 +61,7 @@ const retailerQueue = pool.filter(find => find.shopifyVariantId && (find.identit
   !(find.retailIdentityVersion === RETAIL_BARCODE_IDENTITY_VERSION && ['resolved','unknown'].includes(find.retailIdentityStatus) && now - Date.parse(find.retailIdentityCheckedAt) >= -300000 && now - Date.parse(find.retailIdentityCheckedAt) < 24 * 3600000));
 if (!queue.length && !retailerQueue.length) { console.log(JSON.stringify({ checked: 0, pending: 0, localRepairs })); process.exit(0); }
 const endpointRoot = process.env.EBAY_ENV === "sandbox" ? "https://api.sandbox.ebay.com" : "https://api.ebay.com";
-const auth = await getEbayApplicationToken({ endpointRoot, env: process.env, fetchImpl: fetch });
+const auth = await identityToken({ endpointRoot, env: process.env, fetchImpl: fetch, requestTimeoutMs:7000 });
 if (!auth.available) throw new Error(auth.reason);
 let checked = 0, resolved = 0, rejected = 0, failed = 0;
 let apiHalted = false;

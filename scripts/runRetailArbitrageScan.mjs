@@ -53,6 +53,7 @@ import {
 import { createPoliteFetcher } from "./lib/politeHttp.mjs";
 import { purchaseHuntLanes, historyAlbums, watchAlbums, withCompetingStock } from "./lib/marketplaceHunt.mjs";
 import { fastResearchSignal, prepareFastHuntFind } from "./lib/fastResearch.mjs";
+import { prepareDailyReserves } from "./lib/dailyReserves.mjs";
 import {
   DEFAULT_EBAY_PURCHASE_LANES,
   discoverEbayPurchases,
@@ -674,11 +675,12 @@ const scored = [...saleEventFinds, ...researchProductFinds].sort(
   },
 );
 
+const reserveIds = profitHunt && args.has("dailySchedule") ? selectResearchCandidates(eligible,
+  { ...researchOptions, limit: 6 }).selected.filter(row => !researchProductFinds.some(primary => primary.id === row.id))
+    .slice(0, 3).map(row => row.id) : [];
 let payload = {
   ...(profitHunt ? {
-    ...(args.has("dailySchedule") ? { shadowReserves: selectResearchCandidates(eligible,
-      { ...researchOptions, limit: 6 }).selected.filter(row => !researchProductFinds.some(primary => primary.id === row.id))
-        .slice(0, 3).map(row => row.id) } : {}),
+    ...(args.has("dailySchedule") ? { shadowReserves: await prepareDailyReserves(reserveIds, enrichedProducts) } : {}),
     profitHunt: { competition: competition?.summary ?? { status: "skipped" } },
   } : {}),
   browserObservationIntake: { summary: browserObservationAssessment.summary, diagnostics: browserObservationAssessment.diagnostics },
