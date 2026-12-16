@@ -1,5 +1,6 @@
 import { retailEligibility, hasResearchableRetailIdentity } from "./retailIdentity.mjs";
 import { fastResearchSignal, watchedAlbumKey } from "./fastResearch.mjs";
+import { compareDailyPrices } from "./dailyPriceCheck.mjs";
 import { researchDemand } from "./albumDemand.mjs";
 import { compareHuntScreens, huntScreen, unavailableVariant } from "./retailHunt.mjs";
 import { defaultArbitrageSettings, evaluateOpportunity } from "../../src/lib/arbitrage/evaluateOpportunity.mjs";
@@ -1372,6 +1373,7 @@ export function selectResearchCandidates(candidates, {
         Number(blocked.has(left)) - Number(blocked.has(right)) ||
         Number(undercut.has(left)) - Number(undercut.has(right)) ||
         Number(repeats.has(left)) - Number(repeats.has(right)) ||
+        (dailySchedule ? compareDailyPrices(left.dailyPriceCheck,right.dailyPriceCheck) : 0) ||
         Number(left.researchPriority === "fresh_offer") - Number(right.researchPriority === "fresh_offer") ||
         (demandFirst ? Number(left.researchPriority === "seller_restock_check") - Number(right.researchPriority === "seller_restock_check") ||
           Math.min(12, b.recentUnits) - Math.min(12, a.recentUnits) ||
@@ -1562,6 +1564,7 @@ export function selectResearchCandidates(candidates, {
 
 function researchEconomics(find, now) {
   const sold = find.soldEvidence;
+  if (find.dailyPriceCheck && sold?.source === "local-own-sales-history" && !find.dailyPriceCheck.own) return 0;
   if (sold?.status !== "validated" || sold.artistMatchConfirmed === false ||
       sold.albumMatchConfirmed === false || sold.editionMatchConfirmed === false) return 0;
   const estimate = evaluateOpportunity(find, {}, now);

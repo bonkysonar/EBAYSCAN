@@ -18,9 +18,17 @@ function offerKey(find) {
 
 export function previousOfferCheck(drafts, now) {
   const seen = new Map();
+  const latest = new Map();
+  const stableKey = row => JSON.stringify([row.sourceId, row.sourceUrl, row.shopifyVariantId, row.shopifyVariantTitle,
+    row.artist, row.title, row.barcode || row.sku, row.retailEditionText, row.sourceCurrency, row.costs?.inboundShipping]);
   for (const draft of drafts) {
     const age = Date.parse(now) - Date.parse(draft.createdAt);
     if (draft.phase !== "scan" || !(age >= 0 && age < 7 * DAY)) continue;
+    for (const row of draft.discoveryCandidates ?? draft.researchCandidates ?? []) {
+      if ((row.sourceId === "ebay-purchase" && age >= DAY/4) || !row.sourceUrl || !(row.purchasePrice > 0)) continue;
+      const key = stableKey(row);
+      if (!latest.has(key) || latest.get(key).age > age) latest.set(key,{age,price:row.purchasePrice});
+    }
     const blocked = draft.replacedOfferId && draft.discoveryCandidates?.find(row => row.id === draft.replacedOfferId);
     const considered = blocked ? [...draft.researchCandidates,blocked] : draft.researchCandidates;
     for (const item of considered ?? []) {
@@ -30,7 +38,13 @@ export function previousOfferCheck(drafts, now) {
       seen.set(key, Math.min(seen.get(key) ?? Infinity, item.purchasePrice));
     }
   }
-  return find => find.purchasePrice >= seen.get(offerKey(find));
+  const check = find => find.purchasePrice >= seen.get(offerKey(find));
+  check.change = find => {
+    const prior = latest.get(stableKey(find));
+    if (!prior) return "new";
+    return prior.price === find.purchasePrice ? "unchanged" : prior.price > find.purchasePrice ? "lower" : "higher";
+  };
+  return check;
 }
 
 export function recentHuntSelections(dir, now) {

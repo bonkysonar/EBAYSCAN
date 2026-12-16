@@ -25,6 +25,12 @@ export async function preservePublicBlobVersion(pathname: string, etag: string, 
   }
 }
 
+// A CDN can mark the same opaque tag weak on a compressed GET. Accept that
+// exact read variant only. Version keys and conditional writes keep HEAD's tag.
+function matchesReadTag(tag: string | null | undefined, expected: string): boolean {
+  return !!expected && (tag === expected || (/^"[\x21\x23-\x7e]+"$/.test(expected) && tag === "W/" + expected));
+}
+
 /** Read a mutable public JSON blob using its current control-plane version. */
 export async function readCurrentPublicBlobJson(pathname: string): Promise<{etag:string;url:string;value:unknown}|null> {
   let metadata;
@@ -33,7 +39,7 @@ export async function readCurrentPublicBlobJson(pathname: string): Promise<{etag
   if (isVersionedPath(pathname) && metadata.etag) {
     const immutable = await get(publicBlobVersionPath(pathname, metadata.etag), { access: "public" });
     if (immutable) {
-      if (immutable.statusCode !== 200 || !immutable.stream || immutable.blob.etag !== metadata.etag)
+      if (immutable.statusCode !== 200 || !immutable.stream || !matchesReadTag(immutable.blob.etag, metadata.etag))
         throw Object.assign(new Error("Scanner storage version failed validation."), {statusCode: 503});
       return {etag:metadata.etag,url:metadata.url,value:await new Response(immutable.stream).json()};
     }
@@ -44,7 +50,7 @@ export async function readCurrentPublicBlobJson(pathname: string): Promise<{etag
   url.searchParams.set("version",`${metadata.uploadedAt.getTime()}-${metadata.etag}`);
   const response=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(15000)});
   if(!response.ok) throw Object.assign(new Error("Scanner storage is temporarily unavailable."),{statusCode:502});
-  if(metadata.etag && response.headers.get("etag")!==metadata.etag) {
+  if(metadata.etag && !matchesReadTag(response.headers.get("etag"),metadata.etag)) {
     console.error("Scanner blob version mismatch", {
       pathname, expectedEtag: metadata.etag, receivedEtag: response.headers.get("etag"),
       uploadedAt: metadata.uploadedAt.toISOString(), age: response.headers.get("age"),

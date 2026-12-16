@@ -1,0 +1,7 @@
+.vinyl-price { padding: 1rem; margin: 1rem 0; overflow-wrap: anywhere; }
+.vinyl-price summary { cursor: pointer; font-weight: 700; }
+.vinyl-price label, .vinyl-price-grid span { display: grid; gap: .35rem; font-size: .86rem; min-width: 0; }
+.vinyl-price input { box-sizing: border-box; width: 100%; min-width: 0; padding: .65rem; border: 1px solid #8a9898; border-radius: .4rem; font-size: 1rem; }
+.vinyl-price .arbitrage-links { display: flex; gap: .8rem; flex-wrap: wrap; margin-block: .85rem; }
+.vinyl-price-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 150px),1fr)); gap: .8rem; margin-top: 1rem; }
+.vinyl-price-grid strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }

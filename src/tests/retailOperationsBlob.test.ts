@@ -20,6 +20,18 @@ afterEach(()=>{
 const metadata={url:"https://example.public.blob.vercel-storage.com/retail-operations/status.json",pathname:"retail-operations/status.json",uploadedAt:new Date("2026-09-05T01:38:35Z"),etag:'"published-version"',size:456,contentType:"application/json",contentDisposition:"inline",cacheControl:"public, max-age=60",downloadUrl:"https://example.public.blob.vercel-storage.com/retail-operations/status.json?download=1"};
 
 describe("current public-blob workflow status",()=>{
+  it.each([true,false])("keeps the strong write tag when a compressed GET is weak (immutable %s)",async immutable=>{
+    vi.mocked(head).mockResolvedValue(metadata);
+    const etag = "W/" + metadata.etag;
+    if (immutable) vi.mocked(get).mockResolvedValue({statusCode:200,stream:new Response('{}').body,blob:{etag}} as never);
+    vi.stubGlobal("fetch",vi.fn(async()=>new Response('{}',{headers:{etag}})));
+    await expect(readCurrentPublicBlobJson(metadata.pathname)).resolves.toMatchObject({etag:metadata.etag,value:{}});
+  });
+  it.each(['W/"old"','W/W/"published-version"',"W/published-version",null])("rejects unrelated or invalid tags %s", async etag=>{
+    vi.mocked(head).mockResolvedValue(metadata);
+    vi.mocked(get).mockResolvedValue({statusCode:200,stream:new Response('{}').body,blob:{etag}} as never);
+    await expect(readCurrentPublicBlobJson(metadata.pathname)).rejects.toMatchObject({statusCode:503});
+  });
   it("reads an immutable current version when the regional mutable CDN remains stale",async()=>{
     process.env.BLOB_READ_WRITE_TOKEN="test-token";
     vi.mocked(head).mockResolvedValue(metadata);

@@ -33,7 +33,8 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { currentHistory, dailyPriceCheck, guideLookup } from "./lib/dailyPriceCheck.mjs";
 import {
   extractAmazonAsin,
   extractSlickdealsDealCards,
@@ -196,7 +197,8 @@ const SOLD_INDEX_PATH = process.env.RETAIL_SOLD_INDEX_PATH
   : DEFAULT_SOLD_INDEX_PATH;
 if (profitHunt) {
   if (args.has("mode") && args.get("mode") !== "sale-radar") throw new Error("Profit hunt uses bounded sale-radar discovery");
-  for (const key of ["skipUpload", "skipEbaySync"]) args.set(key, "true");
+  args.set("skipUpload", "true");
+  if (!args.has("dailySchedule")) args.set("skipEbaySync", "true");
   if (defaultHunt) args.set("sources", huntSources(new Date().toISOString()).join(","));
   if (!args.has("outputDir")) args.set("outputDir", "exports/profit-hunt");
   if (!args.has("maxResearchPoolSize")) args.set("maxResearchPoolSize", "3");
@@ -366,6 +368,17 @@ function optionalHistory(file) {
 }
 const soldIndex = optionalHistory(SOLD_INDEX_PATH);
 const capturedAt = new Date().toISOString();
+const historyCurrent = currentHistory(soldIndex, capturedAt);
+const guideFile = join(dirname(SOLD_INDEX_PATH), "price-guides.json");
+let guideRows = [];
+if (args.has("dailySchedule") && existsSync(guideFile)) {
+  try {
+    guideRows = JSON.parse(readFileSync(guideFile,"utf8"));
+    if (!Array.isArray(guideRows)) throw Error("Expected an array");
+  } catch { console.warn("Ignoring invalid local price guide file"); }
+}
+const lookupGuide = guideLookup(guideRows,capturedAt);
+if (args.has("dailySchedule")) soldHistorySync.current = historyCurrent;
 const albumDemandIndex = createAlbumDemandIndex(soldIndex ?? {}, { now: capturedAt });
 const repeatAlbums = profitHunt ? historyAlbums(soldIndex, capturedAt) : [];
 const rechecks = profitHunt && args.has("huntCatalog")
@@ -560,9 +573,13 @@ const saleAdjustedCandidates = applyCampaignOffers(
 );
 const enrichedProducts = applyRetailLearning(
   saleAdjustedCandidates.map((candidate) => {
-    const enriched = capturedSoldIndex.enrich(enrichCandidate(candidate, soldIndex));
+    // An old index can point us to albums. Do not attach its prices or quantities.
+    const enriched = capturedSoldIndex.enrich(enrichCandidate(candidate, args.has("dailySchedule") && !historyCurrent ? null : soldIndex));
+    const prepared = profitHunt ? prepareFastHuntFind(enriched, repeatAlbums) : enriched;
+    if (profitHunt && args.has("dailySchedule"))
+      prepared.dailyPriceCheck = dailyPriceCheck(prepared, capturedAt, lookupGuide(prepared), previouslySelected.change(prepared));
     return {
-      ...(profitHunt ? prepareFastHuntFind(enriched, repeatAlbums) : enriched),
+      ...prepared,
       requiresRetailVerification: true,
       learningEvidenceRevision: JSON.stringify([
         enriched.soldEvidence?.latestSaleDate,
@@ -786,7 +803,7 @@ const worksheet = profitHunt ? join(OUTPUT_DIR, "research-" + timestampForFile(c
 if (worksheet) {
   writeFileSync(worksheet, retailHuntReport({
     createdAt: capturedAt, offers: researchProductFinds, sourceReports: finalSourceReports,
-    competition: payload.profitHunt.competition,
+    competition: payload.profitHunt.competition, soldHistorySync,
   }));
 }
 const uploadResult = {
@@ -4211,6 +4228,9 @@ function roundMetric(value) {
 }
 
 function runSoldHistorySyncIfConfigured() {
+  const daily = args.has("dailySchedule");
+  const directory = dirname(SOLD_INDEX_PATH);
+  const statePath = join(directory, "sync-state.json");
   if (skipEbaySync) {
     return {
       reason:
@@ -4219,6 +4239,14 @@ function runSoldHistorySyncIfConfigured() {
     };
   }
 
+  if (daily) {
+    if (basename(SOLD_INDEX_PATH) !== "sold-comps-index.json") return {status:"custom_index"};
+    try {
+      const state = readJsonFileIfPresent(statePath);
+      const age = Date.now() - Date.parse(state?.lastSuccessfulTo);
+      if (existsSync(SOLD_INDEX_PATH) && age >= 0 && age < 12 * 3600000) return {status:"recent"};
+    } catch { return {status:"invalid_checkpoint"}; }
+  }
   const hasStaticAccessToken = Boolean(process.env.EBAY_USER_ACCESS_TOKEN);
   const hasRefreshCredentials = Boolean(
     process.env.EBAY_CLIENT_ID &&
@@ -4239,17 +4267,20 @@ function runSoldHistorySyncIfConfigured() {
       join(WORKSPACE, "scripts", "syncEbaySoldHistory.mjs"),
       "--lookback-days=730",
       "--refresh-overlap-days=14",
+      "--output-dir=" + directory,
+      ...(daily ? ["--max-retries=1", "--request-timeout-ms=10000"] : []),
     ],
     {
       cwd: WORKSPACE,
       encoding: "utf8",
       maxBuffer: 1024 * 1024 * 5,
-      timeout: soldHistorySyncTimeoutMs,
+      timeout: daily ? Math.min(120000,soldHistorySyncTimeoutMs) : soldHistorySyncTimeoutMs,
       windowsHide: true,
     },
   );
 
   if (result.status === 0) {
+    if (daily) return {status:"synced"};
     const state = readJsonFileIfPresent(
       join(WORKSPACE, "exports", "sold-history", "sync-state.json"),
     );
@@ -4270,6 +4301,11 @@ function runSoldHistorySyncIfConfigured() {
     };
   }
 
+  if (daily) return {
+    status: result.error?.code === "ETIMEDOUT" ? "timeout" :
+      /token refresh failed|unauthorized/i.test(result.stderr ?? "") ? "authorization_required" : "failed",
+    usedExistingIndex: existsSync(SOLD_INDEX_PATH),
+  };
   const processError =
     result.error instanceof Error
       ? result.error.message
