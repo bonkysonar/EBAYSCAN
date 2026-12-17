@@ -3,6 +3,7 @@ import { retailEligibility } from "../../scripts/lib/retailIdentity.mjs";
 import { reviewedRetailOfferIsCurrent } from "../../scripts/lib/reviewedRetailOffers.mjs";
 import { retailerBrowserOfferIsCurrent } from "../../scripts/lib/retailBrowserOfferEvidence.mjs";
 import { publishedResearchProgress } from "../lib/arbitrage/researchCoverage.mjs";
+import { partialResearch } from "../lib/arbitrage/dailyHealth.mjs";
 
 const error = (message: string) =>
   Object.assign(new Error(message), { statusCode: 422 });
@@ -102,8 +103,11 @@ export function mergeVerifiedSourceUpdates(
       freshProduct(f) &&
       retailEligibility(f).eligible,
   );
-  if (incoming.backupResearch && newProducts.length !== 3)
-    throw error("The backup report must retain all three current eligible products.");
+  const partial = partialResearch(incoming.researchProgress, incoming.researchQueue, incoming);
+  if (partial && newProducts.length !== incoming.researchProgress?.completed)
+    throw error("The partial report must retain every completed, eligible product.");
+  if (incoming.backupResearch && !partial && newProducts.length !== 3)
+    throw error("The complete backup report must retain all three current eligible products.");
   if (!products.size && !sales.size)
     throw error(
       "No independently verified source updates. The scan attempt can still be recorded.",

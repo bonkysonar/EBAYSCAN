@@ -1,4 +1,4 @@
-import { completeResearch } from "../lib/arbitrage/dailyHealth.mjs";
+import { completeResearch, partialResearch } from "../lib/arbitrage/dailyHealth.mjs";
 import { selectDecisionList } from "../lib/arbitrage/decisionList.mjs";
 import { feedbackReceipt } from "./retailOperationsApi.js";
 import { mergeVerifiedSourceUpdates } from "./retailSourceUpdates.js";
@@ -228,7 +228,7 @@ export async function uploadArbitrageFinds(
   // Never resurrect an explicitly excluded offer from retained source history.
   const excludedFindIds = new Set((finalPayload.researchExclusions ?? []).map(row => {
     if (row.runId !== finalPayload.runId || row.outcome !== "excluded_unpriceable" ||
-        row.reason !== "unverifiable_sold_controls" || row.evidenceVerified !== false ||
+        !["unverifiable_sold_controls","unverifiable_edition","unverifiable_active"].includes(row.reason) || row.evidenceVerified !== false ||
         row.recoveryAttempted !== true || !/^[a-f0-9]{64}$/.test(row.candidateIdentity))
       throw httpError(400, "Invalid explicit research exclusion");
     return row.findId;
@@ -526,6 +526,15 @@ export function assertFinalArbitragePayload(
     assertRetailerBrowserOfferSupported(find, `finds[${index}]`);
     assertBuyDecisionSupported(find, `finds[${index}]`);
   });
+  const progress = candidate.researchProgress as Record<string, unknown> | undefined;
+  const partial = partialResearch(progress, candidate.researchQueue, candidate);
+  if (candidate.researchFirstWindowDays === 365 && (progress?.excluded ||
+      (Array.isArray(candidate.researchExclusions) && candidate.researchExclusions.length))) {
+    const products = candidate.finds.filter(row => row.opportunityType !== "sitewide_sale");
+    if (!partial || products.length !== progress?.completed ||
+        new Set(products.map(row => row.id)).size !== products.length ||
+        products.some(row => row.requireFastTurn !== true)) throw httpError(422, "Invalid partial daily report.");
+  }
   if (candidate.backupResearch !== undefined) {
     const notice = candidate.backupResearch as Record<string, unknown> | null;
     const products = candidate.finds.filter(row => row.opportunityType !== "sitewide_sale");
@@ -533,12 +542,13 @@ export function assertFinalArbitragePayload(
         Object.keys(notice).some(key => !["slot", "outcome", "label"].includes(key)) ||
         (notice.label !== undefined && (typeof notice.label !== "string" || notice.label.length > 150 ||
           !notice.label.trim() || /[\r\n\t]/.test(notice.label))) ||
-        !completeResearch(candidate.researchProgress, candidate.researchQueue) ||
-        (candidate.researchExclusions !== undefined &&
-          (!Array.isArray(candidate.researchExclusions) || candidate.researchExclusions.length > 0)) ||
-        products.length !== 3 || new Set(products.map(row => row.id)).size !== 3 ||
+        !(partial && progress?.selected === 3 && products.length === progress.completed ||
+          completeResearch(progress, candidate.researchQueue) && products.length === 3 &&
+          (candidate.researchExclusions === undefined ||
+            (Array.isArray(candidate.researchExclusions) && !candidate.researchExclusions.length))) ||
+        new Set(products.map(row => row.id)).size !== products.length ||
         products.some(row => row.requireFastTurn !== true)) {
-      throw httpError(422, "A backup requires an unpriced original and three complete daily reviews.");
+      throw httpError(422, "A backup requires an unpriced original and three accounted-for daily slots.");
     }
   }
   assertOptionalArray(candidate.saleEvents, "saleEvents");

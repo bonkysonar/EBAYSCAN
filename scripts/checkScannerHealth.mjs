@@ -19,6 +19,8 @@ const [status, latest, hosted] = await Promise.all([get("operations"), get("late
 const check = dailyHealth(status, latest.payload, now);
 console.log(JSON.stringify(check));
 if (hosted.day !== check.day || hosted.status !== check.status || hosted.verified !== check.verified ||
+    hosted.completed !== check.completed || hosted.selected !== check.selected || hosted.skipped !== check.skipped ||
+    JSON.stringify(hosted.skippedLabels) !== JSON.stringify(check.skippedLabels) ||
     hosted.backupSlot !== check.backupSlot || hosted.blockedLabel !== check.blockedLabel)
   throw Error("The public monitor and report disagree");
 if (process.argv.includes("--probe") && !scheduled) process.exit(0);

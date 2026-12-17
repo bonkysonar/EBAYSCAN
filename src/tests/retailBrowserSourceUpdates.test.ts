@@ -188,6 +188,32 @@ describe("individual retailer browser offers at publication", () => {
     expect(latest.payload.finds[0].costs?.inboundShipping).toBeUndefined();
     expect(latest.payload.sourceReports).toHaveLength(1);
   });
+  it.each([false, true])("retains two verified products with an explicit skip (backup %s)", async backup => {
+    process.env.ARBITRAGE_UPLOAD_TOKEN = "test-retailer-offer-token";
+    delete process.env.BLOB_READ_WRITE_TOKEN;
+    const workspace = mkdtempSync(join(tmpdir(), "partial-daily-offer-"));
+    workspaces.push(workspace);
+    const find = mutate(observedOffer(), { requireFastTurn:true });
+    const incoming = { ...payload(find), researchFirstWindowDays:365 };
+    incoming.finds.push(mutate(find, {id:"second"}));
+    if (backup) incoming.backupResearch = {slot:2, outcome:"blocked_unpriced"};
+    incoming.researchProgress = {planned:2, completed:2, validated:1, noRows:1, failed:0, pending:0,
+      researchedRows:1, limit:2, outsidePlan:0, complete:true, status:"complete", selected:3, excluded:1};
+    incoming.researchQueue = {offers:2, distinctQueries:2, tasks:2, reused:2, excluded:1,
+      pending:0, repair:0, refresh:0, retryLater:0, deferred:0, scheduled:0, editionReviews:0};
+    incoming.researchExclusions = [{runId:incoming.runId!, findId:"blocked", slot:2,
+      candidateIdentity:"a".repeat(64), reason:"unverifiable_sold_controls", outcome:"excluded_unpriceable",
+      reviewedAt:now, recoveryAttempted:true, evidenceVerified:false}];
+    expect(() => assertFinalArbitragePayload({...incoming, researchExclusions:[]})).toThrow(/partial/);
+    expect(() => assertFinalArbitragePayload({...incoming, finds:[find]})).toThrow(/partial/);
+    await uploadArbitrageFinds(workspace, incoming, "test-retailer-offer-token");
+    const latest = await readLatestArbitrageFinds(workspace);
+    if (latest.status !== "available") throw new Error("Expected publication");
+    expect(latest.payload.finds).toHaveLength(2);
+    expect(latest.payload.latestUpdateResearchProgress).toMatchObject({completed:2,excluded:1});
+    expect(latest.payload.researchExclusions).toEqual(incoming.researchExclusions);
+  });
+
   it("does not resurrect an excluded candidate from retained source history", async () => {
     process.env.ARBITRAGE_UPLOAD_TOKEN = "test-retailer-offer-token";
     delete process.env.BLOB_READ_WRITE_TOKEN;

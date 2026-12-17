@@ -5,7 +5,7 @@ import { atomicJson } from "./retailResearchSession.mjs";
 import { candidateIdentity } from "./researchExclusions.mjs";
 import { buildProductResearchPlan } from "./productResearchCuration.mjs";
 import { currentDailyCapture, researchQueryKey } from "./soldCaptureQuality.mjs";
-import { completeResearch, pacificDay } from "../../src/lib/arbitrage/dailyHealth.mjs";
+import { completeResearch, partialResearch, pacificDay } from "../../src/lib/arbitrage/dailyHealth.mjs";
 
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 const keys = rows => buildProductResearchPlan(rows).flatMap(p => p.variants.map(v => researchQueryKey(v.query)));
@@ -13,7 +13,7 @@ const localDefects = new Set(["filters_unverified", "pagination_incomplete", "du
   "listing_identity_missing", "window_unverified", "query_mismatch", "rows_invalid", "capture_conflict"]);
 
 // Public retailer names only. Suppress marketplace titles and private identifiers.
-function publicNotice(blocked, slot) {
+export function publicNotice(blocked, slot) {
   const notice = { slot, outcome:"blocked_unpriced" };
   if (blocked.sourceId !== "ebay-purchase" && blocked.artist && blocked.title)
     notice.label = (blocked.artist + " — " + blocked.title).replace(/[\r\n\t]+/g," ").slice(0,150);
@@ -145,10 +145,14 @@ export function assertBackupFinal(state, draft, final) {
   checkBackupSelection(state, draft);
   if (!state.substitution && !final.backupResearch) return;
   const products = final.finds.filter(row => row.opportunityType !== "sitewide_sale");
+  const partial = partialResearch(final.researchProgress, final.researchQueue, final) &&
+    final.researchProgress.selected === 3 && digest(draft.researchExclusions ?? []) === digest(final.researchExclusions);
+  const kept = draft.researchCandidates.filter(candidate =>
+    !draft.researchExclusions?.some(row => row.findId === candidate.id));
   if (!state.substitution || final.runId !== state.runId || !final.backupResearch ||
-      digest(final.backupResearch) !== digest(draft.backupResearch) || products.length !== 3 ||
-      !completeResearch(final.researchProgress, final.researchQueue) || final.researchExclusions?.length ||
-      !draft.researchCandidates.every(candidate => products.some(row => row.id === candidate.id &&
+      digest(final.backupResearch) !== digest(draft.backupResearch) || products.length !== kept.length ||
+      (!partial && (!completeResearch(final.researchProgress, final.researchQueue) || final.researchExclusions?.length || kept.length !== 3)) ||
+      !kept.every(candidate => products.some(row => row.id === candidate.id &&
         row.requireFastTurn === true && (row.decision !== "BUY" || row.gates?.fastTurn === true))) ||
       products.some(row => row.id === draft.replacedOfferId)) throw Error("Incomplete or unverified backup report");
 }
