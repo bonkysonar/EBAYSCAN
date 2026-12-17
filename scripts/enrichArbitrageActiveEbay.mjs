@@ -93,6 +93,8 @@ async function main() {
   let withLowest = 0;
   let withoutResults = 0;
   let failed = 0;
+  const failedOffers = [];
+  let providerFailure = false;
 
   console.log(
     JSON.stringify({
@@ -124,7 +126,12 @@ async function main() {
     completed += 1;
     if (result.status === "available") withLowest += 1;
     if (result.status === "no_results") withoutResults += 1;
-    if (result.status === "failed") failed += 1;
+    if (result.status === "failed") {
+      failed += 1;
+      const matches = candidates.filter(find => activeSearchKey(find) === entry.key);
+      if (matches.length === 1) failedOffers.push(matches[0].id);
+      if (/\b(401|403|429|5\d\d)\b|authenticat|forbidden|quota|rate limit/i.test(result.error ?? "")) providerFailure = true;
+    }
 
     if (completed % 10 === 0 || completed === queue.length) {
       writeFileSync(latestPath, JSON.stringify(payload, null, 2));
@@ -147,6 +154,8 @@ async function main() {
     JSON.stringify({
       completed,
       failed,
+      remaining: queue.length - completed,
+      failedOffers, providerFailure: providerFailure || haltedByRateLimit,
       file: latestPath,
       finishedAt: new Date().toISOString(),
       startedAt,

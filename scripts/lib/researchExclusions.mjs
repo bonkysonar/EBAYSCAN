@@ -13,7 +13,8 @@ export function researchSelection(payload) {
   for (const row of ledger) {
     const find = pool.find(f => f.id === row.findId);
     if (!find || find.opportunityType === "sitewide_sale" || ids.has(row.findId) || row.runId !== payload.runId ||
-        row.reason !== "unverifiable_sold_controls" || row.outcome !== "excluded_unpriceable" ||
+        !["unverifiable_sold_controls","unverifiable_edition","unverifiable_active"].includes(row.reason) ||
+        row.outcome !== "excluded_unpriceable" ||
         row.candidateIdentity !== candidateIdentity(find) || !Number.isFinite(Date.parse(row.reviewedAt)) ||
         row.recoveryAttempted !== true || row.evidenceVerified !== false)
       throw new Error("Research exclusion does not match this exact candidate and run");

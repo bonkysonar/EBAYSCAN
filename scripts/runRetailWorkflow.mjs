@@ -1,4 +1,5 @@
 import { latestRetailScan } from "./lib/latestRetailScan.mjs";
+import { activeExclusions, installExclusions } from "./lib/dailyPartial.mjs";
 import {
   existsSync,
   readFileSync,
@@ -32,6 +33,9 @@ const args = new Map(
   }),
 );
 const dailyDeals = args.has("dailyDeals");
+const savedResearch = args.has("savedResearch");
+if (savedResearch && (!args.has("localOnly") || !(args.has("resume") || args.has("finish"))))
+  throw Error("Saved research requires a local, existing workflow");
 if (dailyDeals) {
   if (["full", "sources", "browserOnly", "resume", "finish", "preflight"].some(key => args.has(key)))
     throw new Error("--dailyDeals starts or retrieves today's local discovery. Use the exact context for research and finish.");
@@ -280,7 +284,9 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
     context.researchProgress = researchProgress(JSON.parse(readFileSync(context.draftPath, "utf8")), checkpoint);
     await status("research");
     assertResearchReady(context.researchProgress, context.researchQueue);
-    if (context.researchProgress.planned > 0) {
+    if (savedResearch && JSON.parse(readFileSync(context.planPath, "utf8")).completed.some(row => row.periodDays !== 365))
+      throw Error("Saved research cannot initiate additional competition checks");
+    if (context.researchProgress.planned > 0 && !savedResearch) {
       // Refresh the selected current cohort. The enrichment command reuses
       // only current complete checks.
       const active = run(["scripts/enrichArbitrageActiveEbay.mjs",
@@ -290,7 +296,17 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
       if (draft.profitHunt) {
         const result = JSON.parse(active.stdout.trim().split("\n").at(-1));
         context.activeChecks = { completed: result.completed ?? 0, failures: result.failed ?? 0, remaining: result.remaining ?? 0 };
-        if (result.failed || result.remaining) throw Error("Active market checks unavailable. Retain completed research for retry.");
+        if (result.failed || result.remaining) {
+          const checked = JSON.parse(readFileSync(context.draftPath, "utf8"));
+          const plan = JSON.parse(readFileSync(context.planPath, "utf8"));
+          const skips = context.dailyDealDate ? activeExclusions(checked, plan, result) : [];
+          if (!skips.length) throw Error("Active market checks unavailable. Retain completed research for retry.");
+          installExclusions(context, checked, plan, skips);
+          prepareResearchPlan();
+          context.researchProgress = researchProgress(JSON.parse(readFileSync(context.draftPath, "utf8")),
+            readCheckpoint(checkpointPath, draft.runId));
+          assertResearchReady(context.researchProgress, context.researchQueue);
+        }
       }
     }
     const result = run(
@@ -383,6 +399,7 @@ function readCheckpoint(path, runId) {
   return checkpoint;
 }
 function importBrowserResearch() {
+  if (savedResearch) return;
   const defaultCaptures = join(dir, "browser-product-research.json");
   if (!args.has("browserResearch") && (!existsSync(defaultCaptures) || args.has("research"))) return;
   const standardCheckpoint = join(dirname(context.draftPath), `research-checkpoint-${context.runId}.json`);
@@ -396,7 +413,7 @@ function importBrowserResearch() {
   context.browserResearchImport = { accepted: imported.accepted?.length ?? 0, rejected: imported.rejected?.length ?? 0 };
 }
 function prepareResearchPlan() {
-  run(["scripts/enrichRetailReleaseIdentity.mjs", context.draftPath]);
+  if (!savedResearch) run(["scripts/enrichRetailReleaseIdentity.mjs", context.draftPath]);
   const command = ["scripts/prepareArbitrageResearchPlan.mjs", context.draftPath, "--max=" + WORKFLOW_RESEARCH_LIMIT, "--checkpoint=" + context.checkpointPath];
   if (context.browserResearchPath) command.push("--captures=" + context.browserResearchPath);
   const result = JSON.parse(run(command, true).stdout);

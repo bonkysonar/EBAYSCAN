@@ -1,0 +1,117 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { publicNotice } from "./dailyBackup.mjs";
+import { digest, frozenSelection, localReasons, pendingTasks, policy } from "./dailyRecovery.mjs";
+import { atomicJson } from "./retailResearchSession.mjs";
+import { candidateIdentity, researchSelection } from "./researchExclusions.mjs";
+import { currentDailyCapture } from "./soldCaptureQuality.mjs";
+import { pacificDay, partialResearch } from "../../src/lib/arbitrage/dailyHealth.mjs";
+
+function boundBlock(block, attempt, identity, now) {
+  const when = Date.parse(block.observedAt);
+  return block.attempt === attempt.number && block.isolated === true && block.policy === policy &&
+    localReasons.includes(block.reason) && /^[a-f0-9]{64}$/.test(block.evidence) &&
+    block.offers.length === 1 && block.offers[0] === identity &&
+    when >= Date.parse(attempt.startedAt) && when <= Date.parse(attempt.endedAt ?? attempt.deadline) &&
+    currentDailyCapture({capturedAt:block.observedAt}, now);
+}
+
+export function exclusionFor(draft, find, reason, reviewedAt) {
+  const slot = draft.researchCandidates.indexOf(find) + 1;
+  const { label } = publicNotice(find, slot);
+  return { runId:draft.runId, findId:find.id, candidateIdentity:candidateIdentity(find),
+    reason, outcome:"excluded_unpriceable", reviewedAt, recoveryAttempted:true, evidenceVerified:false,
+    slot, ...(label ? { label } : {}) };
+}
+
+// Only settle still-open, single-offer tasks in a refreshed plan. The full
+// frozen cohort stays intact. Replan and validate every surviving window.
+export function isolatedExclusions(state, draft, plan, now = Date.now()) {
+  const rows = draft.researchCandidates;
+  const attempt = state.attempts.at(-1);
+  if (!attempt || state.proof || !draft.profitHunt || draft.phase !== "scan" ||
+      draft.researchFirstWindowDays !== 365 || draft.researchExclusions?.length ||
+      state.runId !== draft.runId || plan.runId !== draft.runId ||
+      state.day !== pacificDay(now) || state.day !== pacificDay(draft.createdAt) ||
+      !currentDailyCapture({capturedAt:draft.createdAt}, now) ||
+      ![2,3].includes(rows?.length) || new Set(rows.map(row => row.id)).size !== rows.length ||
+      rows.some(row => row.requireFastTurn !== true) || plan.summary.offers !== rows.length ||
+      plan.summary.deferred || (plan.summary.retryLater ?? 0) !== (plan.retryLater?.length ?? 0) ||
+      plan.summary.tasks !== plan.completed.length + plan.entries.length + (plan.retryLater?.length ?? 0)) return [];
+  const tasks = pendingTasks({...plan, entries:[...plan.entries, ...(plan.retryLater ?? [])]});
+  if (!tasks.length || tasks.some(task => task.findIds.length !== 1)) return [];
+  const manifest = state.activeManifest ?? state.manifest;
+  const frozen = frozenSelection(draft);
+  if (manifest?.runId !== draft.runId || manifest.sources !== frozen.sources ||
+      digest(manifest.selection) !== digest(frozen.selection)) throw Error("Daily partial identity conflict");
+  const skips = [];
+  for (const id of new Set(tasks.map(task => task.findIds[0]))) {
+    const find = rows.find(row => row.id === id);
+    if (!find) return [];
+    const block = state.blocks?.find(row => boundBlock(row, attempt, candidateIdentity(find), now) &&
+      tasks.some(task => task.id === row.id && task.findIds[0] === id &&
+        (task.kind === "edition") === (row.reason === "edition_unresolved")));
+    if (!block) return [];
+    skips.push(exclusionFor(draft, find, block.reason === "edition_unresolved" ?
+      "unverifiable_edition" : "unverifiable_sold_controls", block.observedAt));
+  }
+  const kept = researchSelection({ ...draft, researchExclusions:skips }).included;
+  if (!kept.length || !kept.every(row => plan.completed.some(task =>
+      task.periodDays === 365 && task.findIds.includes(row.id) &&
+      currentDailyCapture({capturedAt:task.acceptedAt}, now)))) return [];
+  return skips;
+}
+
+export function activeExclusions(draft, plan, result, now = Date.now()) {
+  const ids = result.failedOffers;
+  if (result.remaining || result.providerFailure || !result.failed || !Array.isArray(ids) ||
+      new Set(ids).size !== result.failed || ids.length !== result.failed ||
+      plan.runId !== draft.runId || !draft.profitHunt) return [];
+  const { included } = researchSelection(draft);
+  const eligible = new Set(plan.completed.filter(task => task.periodDays === 90).flatMap(task => task.findIds));
+  const failed = included.filter(row => ids.includes(row.id) && eligible.has(row.id) &&
+    row.ebayActiveSearchStatus === "failed" && Date.parse(row.ebayActiveSearchUpdatedAt) >= Date.parse(result.startedAt) &&
+    currentDailyCapture({capturedAt:row.ebayActiveSearchUpdatedAt}, now));
+  if (failed.length !== ids.length || failed.length === included.length) return [];
+  // A successful sibling request or an offer-specific rejection distinguishes
+  // a failed query from a service that never answered.
+  if (!(result.completed > result.failed) &&
+      !failed.every(row => /\b(400|404|422)\b/.test(row.ebayActiveSearchError ?? ""))) return [];
+  return failed.map(row => exclusionFor(draft, row, "unverifiable_active", row.ebayActiveSearchUpdatedAt));
+}
+
+const read = path => JSON.parse(readFileSync(path, "utf8"));
+export function installExclusions(context, draft, plan, exclusions) {
+  if (!exclusions.length || !context.localOnly || context.runId !== draft.runId || context.validatedAt ||
+      context.publishedAt || digest(read(context.draftPath)) !== digest(draft) ||
+      digest(read(context.planPath)) !== digest(plan)) throw Error("Stale partial workflow");
+  const next = { ...draft, researchExclusions:[...(draft.researchExclusions ?? []), ...exclusions] };
+  if (!researchSelection(next).included.length) throw Error("No selected offers were researched");
+  const archive = join(dirname(context.draftPath), "before-skip-" + context.runId + "-" + next.researchExclusions.length + ".json");
+  if (!existsSync(archive)) atomicJson(archive, { draft, plan, checkpoint:read(context.checkpointPath), exclusions });
+  if (digest(read(archive).exclusions) !== digest(exclusions)) throw Error("Conflicting partial workflow archive");
+  atomicJson(context.draftPath, next);
+}
+
+export function assertPartialFinal(state, draft, final, now = Date.now()) {
+  const { included, excluded } = researchSelection(draft);
+  const products = final.finds.filter(row => row.opportunityType !== "sitewide_sale");
+  const manifest = state.activeManifest ?? state.manifest;
+  if (state.runId !== draft.runId || final.runId !== state.runId ||
+      digest(manifest.selection) !== digest(draft.researchCandidates.map(candidateIdentity)) ||
+      digest(final.researchExclusions ?? []) !== digest(excluded) ||
+      !partialResearch(final.researchProgress, final.researchQueue, final) ||
+      included.length !== products.length || included.length !== final.researchProgress.completed ||
+      !included.every(find => products.some(row => row.id === find.id && row.requireFastTurn === true &&
+        (row.decision !== "BUY" || row.gates?.fastTurn === true)))) throw Error("Incomplete partial report");
+  for (const row of excluded) {
+    const find = draft.researchCandidates.find(candidate => candidate.id === row.findId);
+    if (row.reason === "unverifiable_active") {
+      if (find.ebayActiveSearchStatus === "failed" && find.ebayActiveSearchUpdatedAt === row.reviewedAt &&
+          currentDailyCapture({capturedAt:row.reviewedAt}, now)) continue;
+    } else if (state.blocks?.some(block => block.observedAt === row.reviewedAt &&
+        (block.reason === "edition_unresolved") === (row.reason === "unverifiable_edition") &&
+        state.attempts.some(attempt => boundBlock(block, attempt, row.candidateIdentity, now)))) continue;
+    throw Error("Missing isolated failure evidence");
+  }
+}

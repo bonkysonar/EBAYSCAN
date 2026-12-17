@@ -6,6 +6,7 @@ const copy: Record<string, string> = {
   failed: "Research failed after three attempts", overdue: "Report overdue", running: "Research in progress",
   stalled: "No recent worker update", readback_pending: "Publication unconfirmed",
   verified: "Report verified", late: "Report verified late", partial_research: "Research incomplete",
+  verified_partial: "Partial report verified", late_partial: "Partial report verified late",
 };
 function pt(time: string | null) {
   return time ? new Date(time).toLocaleString("en-US", { timeZone: "America/Los_Angeles",
@@ -34,9 +35,10 @@ export function DailyScannerHealth() {
   const tone = health.verified ? "good" : ["scheduled", "running"].includes(health.status) ? "neutral" : "warn";
   return <section className="daily-scanner-health" data-tone={tone} aria-label="Daily scanner" role="status">
     <strong>{health.day} · {copy[health.status]}</strong>
-    {health.current && <span>Attempt {health.attempts} of 3 · {health.completed}/3 album searches complete</span>}
+    {health.current && <span>Attempt {health.attempts} of 3 · {health.completed}/{health.selected || 3} album searches complete</span>}
+    {health.skipped > 0 && <span>{health.skipped} skipped and unpriced · {health.skippedLabels.join(" · ")}</span>}
     {health.backupSlot && <span>{health.blockedLabel || "Original album #" + health.backupSlot} was blocked and remains unpriced.{" "}
-      {health.verified || health.status === "late" ? "One backup completed the three reviews." : "One backup selected."}</span>}
+      {health.completed === 3 && (health.verified || health.status === "late") ? "One backup completed the three reviews." : "One backup selected."}</span>}
     {health.trialDay > 0 && <span>Trial day {health.trialDay} of 30</span>}
     <small>Last publication {pt(health.lastPublication)} · Observed {pt(health.lastAcquisition)}
       {health.updatedAt && " · Worker update " + pt(health.updatedAt)}</small>

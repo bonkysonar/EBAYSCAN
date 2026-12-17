@@ -26,21 +26,28 @@ export function frozenSelection(draft) {
     competition: draft.profitHunt?.competition?.status ?? "not_run" };
 }
 
-// A block is local to an actual generated query or edition. It never grants
-// permission to exclude that offer or claim zero demand. A new worker can
-// probe an unchanged blocker once, after every independent task.
-export function recoveryPlan(plan, state) {
-  if (state.runId !== plan.runId) throw Error("Wrong plan identity");
-  const attempt = state.attempts.at(-1);
-  const history = state.blocks ?? [];
-  const blocked = new Set(history.filter(row => row.attempt === attempt.number).map(row => row.id));
-  const prior = new Set(history.map(row => row.id));
-  const tasks = [
+export function pendingTasks(plan) {
+  return [
     ...plan.entries.map(row => ({ id: row.taskId, kind: row.status === "refresh" ? "refresh" :
       row.status === "repair" ? "repair_capture" : "collect", days: row.periodDays, findIds: row.findIds ?? [row.findId] })),
     ...plan.editionReviews.map(row => ({ id: row.reviewId, kind: "edition", findIds: [row.findId] })),
   ];
-  const choices = tasks.filter(task => !blocked.has(task.id))
+}
+
+// Don't spend the rest of an attempt on other windows of the same blocked
+// pressing. Once its exact task clears, new windows are eligible again.
+export function recoveryPlan(plan, state) {
+  if (state.runId !== plan.runId) throw Error("Wrong plan identity");
+  const attempt = state.attempts.at(-1);
+  const history = state.blocks ?? [];
+  const current = history.filter(row => row.attempt === attempt.number);
+  const blocked = new Set(current.map(row => row.id));
+  const prior = new Set(history.map(row => row.id));
+  const tasks = pendingTasks(plan);
+  const isolated = new Set(tasks.filter(task => task.findIds.length === 1 &&
+    current.some(row => row.id === task.id && row.isolated && row.offers.length === 1)).map(task => task.findIds[0]));
+  const choices = tasks.filter(task => !blocked.has(task.id) &&
+    !(task.findIds.length === 1 && isolated.has(task.findIds[0])))
     .sort((a,b) => Number(prior.has(a.id)) - Number(prior.has(b.id)));
   const next = choices[0];
   return { next: next ? { ...next, strategy: prior.has(next.id) ? "fresh_tab_recheck" :
@@ -66,7 +73,8 @@ export function recordBlockedTask(state, plan, draft, diagnostic, session, owner
   if (!offers.length) throw Error("Foreign task identity");
   const row = { id: next.id, attempt: attempt.number, offers, reason: diagnostic.reason,
     observedAt: diagnostic.observedAt, evidence: digest(diagnostic), policy,
-    isolated: diagnostic.scope === "single_offer" && diagnostic.serviceHealthy === true,
+    isolated: diagnostic.scope === "single_offer" && diagnostic.serviceHealthy === true &&
+      next.findIds.length === 1 && offers.length === 1 && !session.blockerCode,
     probeAfter: new Date(now + 7 * day).toISOString() };
   (state.blocks ??= []).push(row);
   return recoveryPlan(plan, state);

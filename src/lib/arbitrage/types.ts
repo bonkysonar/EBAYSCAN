@@ -558,7 +558,9 @@ export type ArbitrageResearchQueue = {
 };
 
 export type ArbitrageImportPayload = {
-  researchExclusions?: Array<{runId: string; findId: string; candidateIdentity: string; reason: "unverifiable_sold_controls"; outcome: "excluded_unpriceable"; reviewedAt: string; recoveryAttempted: true; evidenceVerified: false}>;
+  researchExclusions?: Array<{runId: string; findId: string; candidateIdentity: string; slot?: number; label?: string;
+    reason: "unverifiable_sold_controls" | "unverifiable_edition" | "unverifiable_active";
+    outcome: "excluded_unpriceable"; reviewedAt: string; recoveryAttempted: true; evidenceVerified: false}>;
   researchCoverage?: {status: "partial" | "complete"; excluded: number; reason: string};
   discoveryAudit?: {
     status: string;

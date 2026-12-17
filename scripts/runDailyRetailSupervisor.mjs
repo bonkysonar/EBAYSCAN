@@ -1,4 +1,5 @@
 import { assertBackupFinal, checkBackupSelection, chooseBackup, installBackup } from "./lib/dailyBackup.mjs";
+import { assertPartialFinal, installExclusions, isolatedExclusions } from "./lib/dailyPartial.mjs";
 import { dailyMetrics, digest, frozenSelection, missingReceipts, recordBlockedTask, recoveryPlan } from "./lib/dailyRecovery.mjs";
 import { admittedSourceIds, researchProgress } from "./lib/retailWorkflowState.mjs";
 import { verifyRelease, runProbes } from "./lib/workerPreflight.mjs";
@@ -19,7 +20,7 @@ const [action = "status", ...argv] = process.argv.slice(2);
 const args = Object.fromEntries(argv.map(arg => { const split = arg.indexOf("="); return [arg.slice(2, split), arg.slice(split + 1)]; }));
 const day = args.day ?? pacificDate(new Date());
 const owner = process.env.CODEX_THREAD_ID;
-if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || (["run", "repair"].includes(action) && day !== pacificDate(new Date())))
+if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || (["run", "repair", "recover-partial"].includes(action) && day !== pacificDate(new Date())))
   throw Error("Scan attempts use the current Pacific calendar date");
 if (!["status", "alerts"].includes(action) && !/^[A-Za-z0-9_-]{1,100}$/.test(owner ?? "")) throw Error("This command requires its own chat ID");
 const file = join(cycles, day + ".json");
@@ -79,7 +80,8 @@ async function workflow(argument, deadline) {
   }, 60000);
   try {
     await new Promise((ok, reject) => {
-      const child = spawn(process.execPath, ["scripts/runRetailWorkflow.mjs", argument], {
+      const child = spawn(process.execPath, ["scripts/runRetailWorkflow.mjs", argument, "--localOnly",
+        ...(action === "recover-partial" ? ["--savedResearch"] : [])], {
         cwd, env: process.env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
         detached: process.platform !== "win32",
       });
@@ -128,13 +130,24 @@ function captureProgress(context) {
   const queue = plan.summary;
   const attempt = state.attempts.at(-1);
   const stamp = digest([progress, queue, plan.completed.map(task => task.taskId)]);
-  if (attempt.progressHash !== stamp) {
+  if (!attempt.endedAt && attempt.progressHash !== stamp) {
     attempt.progressHash = stamp;
     attempt.progressAt = new Date().toISOString();
   }
   Object.assign(state, { progress, queue, updated: admittedSourceIds(draft).length });
   save();
   return { draft, plan, ...recoveryPlan(plan, state) };
+}
+
+async function settleIsolated(context, work, deadline) {
+  const { draft, plan } = work;
+  const exclusions = isolatedExclusions(state, draft, plan);
+  if (!exclusions.length) return work;
+  const endWrite = beginResearchWrite();
+  try { installExclusions(context, draft, plan, exclusions); }
+  finally { endWrite(); }
+  await workflow("--resume=" + context.contextPath, deadline);
+  return captureProgress(contextForDay());
 }
 
 async function run() {
@@ -205,6 +218,11 @@ async function run() {
         context = contextForDay();
         work = captureProgress(context);
       }
+      if (session?.ownerThreadId === owner && session.phase === "research" &&
+          session.workflowRunId === context.runId && !session.blockerCode && !work.next && (work.blocked || work.retryLater)) {
+        live();
+        work = await settleIsolated(context, work, attempt.deadline);
+      }
       const { next, remaining, blocked, retryLater } = work;
       if (!state.updated) throw Error("No verified source coverage");
       try { assertResearchReady(state.progress, state.queue); } catch {
@@ -215,30 +233,8 @@ async function run() {
       await workflow("--finish=" + context.contextPath, attempt.deadline);
       context = contextForDay();
     }
-    state.runId = context.runId;
     move(attempt, "publication");
-    const final = load(context.finalPath);
-    const draft = load(context.draftPath);
-    assertBackupFinal(state, draft, final);
-    state.manifest ??= frozenSelection(draft);
-    state.metrics = dailyMetrics(final, state.activeManifest ?? state.manifest);
-    state.progress = final.researchProgress;
-    state.queue = final.researchQueue;
-    state.updated = context.updatedSourceCount;
-    if (state.manifest.selection.length !== final.researchProgress.selected ||
-        (state.manifest.selection.length && !state.metrics.full && !final.researchProgress.excluded))
-      throw Error("Research incomplete for the daily three-album target");
-    if (!state.manifest.selection.length) throw Error("No selected offers for daily research");
-    state.coverage = { selected: final.researchProgress.selected, excluded: final.researchProgress.excluded ?? 0,
-      sources: final.sourceReports.length, impaired: final.sourceReports.filter(report =>
-        report.status === "error" || ["failed", "blocked", "empty"].includes(report.productParseHealth) ||
-        ["failed", "blocked"].includes(report.catalogHealth)).map(report => report.id) };
-    save();
-    live();
-    const proof = await publishDailyFinal({ ...context, deadline: attempt.deadline }, final);
-    recordPublication(state, proof, Date.now());
-    save();
-    return { action: "published", proof };
+    return await publish(context, attempt.deadline);
   } catch (error) {
     const code = failureCode(error, attempt.stage);
     failAttempt(state, owner, code, Date.now());
@@ -246,6 +242,65 @@ async function run() {
     return { action: state.alert ? "check_alert" : "await_repair", attempt: attempt.number, stage: attempt.stage,
       failure: code, detail: String(error.message).split("\n").filter(line => !line.trim().startsWith("at ")).slice(0, 2).join(" ").slice(0, 350) };
   }
+}
+
+async function publish(context, deadline) {
+  state.runId = context.runId;
+  const final = load(context.finalPath);
+  const draft = load(context.draftPath);
+  assertBackupFinal(state, draft, final);
+  state.manifest ??= frozenSelection(draft);
+  state.metrics = dailyMetrics(final, state.activeManifest ?? state.manifest);
+  state.progress = final.researchProgress;
+  state.queue = final.researchQueue;
+  state.updated = context.updatedSourceCount;
+  if (state.manifest.selection.length !== final.researchProgress.selected)
+    throw Error("Research incomplete for the selected offers");
+  if (!state.metrics.full || draft.researchExclusions?.length || final.researchExclusions?.length)
+    assertPartialFinal(state, draft, final);
+  if (!state.manifest.selection.length) throw Error("No selected offers for daily research");
+  state.coverage = { selected: final.researchProgress.selected, excluded: final.researchProgress.excluded ?? 0,
+    sources: final.sourceReports.length, impaired: final.sourceReports.filter(report =>
+      report.status === "error" || ["failed", "blocked", "empty"].includes(report.productParseHealth) ||
+      ["failed", "blocked"].includes(report.catalogHealth)).map(report => report.id) };
+  save();
+  if (action !== "recover-partial") live();
+  const proof = await publishDailyFinal({ ...context, deadline }, final);
+  recordPublication(state, proof, Date.now());
+  save();
+  return { action: "published", proof, completed:state.progress.completed, skipped:state.coverage.excluded };
+}
+
+// Manual reconciliation only. Never claim another attempt, discover offers,
+// start a browser session, or create a second incident.
+async function recoverPartial() {
+  const release = verifyRelease(cwd);
+  if (state.proof) return repair();
+  let context = contextForDay();
+  if (!context?.localOnly || context.runId !== state.runId || context.publishedAt ||
+      state.alert?.status !== "delivered" || state.attempts.length !== 3 ||
+      !state.attempts.every(row => row.endedAt) || readResearchSession(cwd)?.ownerToken ||
+      !["capture_incomplete","edition_unresolved"].includes(state.attempts.at(-1).failure))
+    throw Error("No exhausted, reconciled daily research incident available");
+  const deadline = new Date(Date.now() + 5 * 60000).toISOString();
+  const archive = join(cycles, "before-recovery-" + day + ".json");
+  if (!existsSync(archive)) atomicJson(archive, state);
+  reserveResearch();
+  try {
+    if (!context.validatedAt) {
+      await workflow("--resume=" + context.contextPath, deadline);
+      context = contextForDay();
+      const work = await settleIsolated(context, captureProgress(context), deadline);
+      if (!state.updated || !work.draft.researchExclusions?.length) throw Error("No verified partial update");
+      assertResearchReady(state.progress, state.queue);
+      await workflow("--finish=" + context.contextPath, deadline);
+      context = contextForDay();
+    }
+    if (!load(context.finalPath).researchProgress?.excluded) throw Error("Expected a partial final");
+    state.assisted = true;
+    state.recoveryRelease = release;
+    return await publish(context, deadline);
+  } finally { releaseOwnResearch(); }
 }
 
 function syncWatchdog() {
@@ -389,6 +444,7 @@ async function work() {
   if (action === "preflight") return { action: "ready", release: verifyRelease(cwd), probes: await runProbes(cwd, true) };
   if (action === "alerts") return { days: outstandingDays() };
   if (action === "run") return run();
+  if (action === "recover-partial") return recoverPartial();
   if (action === "repair") {
     if (state.proof) verifyRelease(cwd);
     return repair();
@@ -406,16 +462,16 @@ async function work() {
     const { plan, draft } = captureProgress(context);
     const result = recordBlockedTask(state, plan, draft, load(path), readResearchSession(cwd), owner);
     save();
-    // Reimport any saved pages before changing a selection. If there is no
-    // eligible reserve the original obligations stay open, with no new attempt.
-    if (state.blocks.at(-1).isolated && !state.substitution && !result.next) return run();
+    // Reimport saved pages before choosing a reserve or isolating the offer.
+    if (state.blocks.at(-1).isolated && !result.next) return run();
     return { action: "research", ...result, deadline: live().deadline, planPath: context.planPath };
   }
   if (action === "fail") {
     if (["capture_incomplete", "edition_unresolved"].includes(args.code)) {
       live();
       const { next, blocked, retryLater, draft, plan } = captureProgress(contextForDay());
-      if (chooseBackup(state, draft, plan) && readResearchSession(cwd)?.phase === "research") return run();
+      if (!next && (chooseBackup(state, draft, plan) || isolatedExclusions(state, draft, plan).length) &&
+          readResearchSession(cwd)?.phase === "research") return run();
       if (next) return { action: "research", next, reason: "independent_work_remaining" };
       if (!blocked && !retryLater) throw Error("Resume the owned workflow and verify its research plan");
     }
@@ -458,7 +514,7 @@ async function work() {
     if (!state.proof) return { action: "no_publication" };
     return repair();
   }
-  throw Error("Usage: run | repair | pulse | block --evidence=... | fail --code=... | status | alerts | alert | confirm-email | watchdog");
+  throw Error("Usage: run | repair | pulse | block --evidence=... | fail --code=... | status | alerts | alert | confirm-email | watchdog | verify | recover-partial");
 }
 
 try {

@@ -30,7 +30,7 @@ export function scoreTrial(states, now = Date.now()) {
       if (albums.has(album)) repeats++;
       albums.add(album);
     }
-    days.push({ day, outcome, backupSlot:state?.substitution?.slot ?? null,
+    days.push({ day, outcome, assisted, skipped:state?.progress?.excluded ?? 0, backupSlot:state?.substitution?.slot ?? null,
       originalOutcome:state?.substitution ? "blocked_unpriced" : null, attempts: state?.attempts.length ?? 0,
       receiptGap: !state || missingReceipts(state) || !state.watchdog?.recorded,
       email: state?.alert?.status ?? "none", blocked: state?.blocks?.length ?? 0,
@@ -42,6 +42,7 @@ export function scoreTrial(states, now = Date.now()) {
   const sum = key => days.reduce((n, row) => n + (row[key] ?? 0), 0);
   const passed = days.filter(row => row.outcome === "passed").length;
   return { start: TRIAL_START, end: TRIAL_END, expected: 30, target: 29, elapsed: days.length, passed,
+    partial: days.filter(row => row.outcome === "partial").length, skipped: sum("skipped"),
     missing: days.filter(row => row.outcome === "missing").length,
     receiptGaps: days.filter(row => row.receiptGap).length,
     backupsUsed: days.filter(row => row.backupSlot).length,
