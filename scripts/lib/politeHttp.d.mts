@@ -10,9 +10,15 @@ export type PoliteFetchOptions = {
   minStartIntervalMs?: number;
   requestTimeoutMs?: number;
   retryStatuses?: Set<number>;
+  retryReadsOnly?: boolean;
   sleep?: (milliseconds: number) => Promise<void>;
 };
 
 export function createPoliteFetcher(
   options?: PoliteFetchOptions,
 ): (url: string, init?: RequestInit) => Promise<any>;
+
+export function createRetailVerificationFetcher(
+  daily: boolean,
+  options?: PoliteFetchOptions,
+): ReturnType<typeof createPoliteFetcher>;

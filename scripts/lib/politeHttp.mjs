@@ -1,5 +1,14 @@
 const DEFAULT_RETRY_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
 
+// The daily shortlist gets a single second chance for a dropped connection
+// or timeout. Respect every HTTP response, including access and quota limits.
+export function createRetailVerificationFetcher(daily, options = {}) {
+  return createPoliteFetcher({
+    ...options, maxConcurrency: 2, minHostDelayMs: 1200, baseRetryDelayMs: 1500,
+    maxRetries: daily ? 1 : 0, retryReadsOnly: true, retryStatuses: new Set(),
+  });
+}
+
 export function createPoliteFetcher(options = {}) {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const sleep = options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
@@ -80,8 +89,9 @@ export function createPoliteFetcher(options = {}) {
   }
 
   async function fetchWithRetry(url, init) {
+    const retries = options.retryReadsOnly && !/^(GET|HEAD)$/i.test(init?.method ?? "GET") ? 0 : maxRetries;
     let lastError;
-    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
       try {
         const requestInit =
           requestTimeoutMs > 0
@@ -93,13 +103,13 @@ export function createPoliteFetcher(options = {}) {
               }
             : init;
         const response = await fetchImpl(url, requestInit);
-        if (!retryStatuses.has(response.status) || attempt === maxRetries) return response;
+        if (!retryStatuses.has(response.status) || attempt === retries) return response;
         lastError = new Error(`Retryable HTTP ${response.status} for ${url}`);
         await response.body?.cancel?.();
         await sleep(retryDelay(response, attempt));
       } catch (error) {
         lastError = error;
-        if (attempt === maxRetries || error?.name === "AbortError") throw error;
+        if (attempt === retries || error?.name === "AbortError" || init?.signal?.aborted) throw error;
         await sleep(clampRetryDelay(baseRetryDelayMs * 2 ** attempt));
       }
     }

@@ -1,7 +1,35 @@
 import { describe, expect, it, vi } from "vitest";
-import { createPoliteFetcher } from "../../scripts/lib/politeHttp.mjs";
+import { createPoliteFetcher, createRetailVerificationFetcher } from "../../scripts/lib/politeHttp.mjs";
 
 describe("polite HTTP scheduling", () => {
+  it("recovers a dropped daily offer read once inside the same verification", async () => {
+    const fetchImpl = vi.fn().mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce({status:200});
+    const sleep = vi.fn(async () => {});
+    const read = createRetailVerificationFetcher(true, { fetchImpl, sleep });
+    expect((await read("https://shop.example/products/test.js")).status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledWith(1500);
+  });
+
+  it("caps transport failures and never retries writes, cancelled reads or ordinary catalog calls", async () => {
+    for (const [daily, method, name, calls] of [
+      [true,"GET","TimeoutError",2], [true,"GET","AbortError",1],
+      [true,"POST","TypeError",1], [false,"GET","TypeError",1],
+    ] as const) {
+      const fetchImpl = vi.fn().mockRejectedValue(new DOMException("failed",name));
+      const read = createRetailVerificationFetcher(daily, {fetchImpl, sleep:async () => {}});
+      await expect(read("https://shop.example/products/test.js",{method})).rejects.toThrow("failed");
+      expect(fetchImpl).toHaveBeenCalledTimes(calls);
+    }
+  });
+
+  it.each([401,403,404,429,503])("respects a retailer response of %s immediately", async status => {
+    const fetchImpl = vi.fn().mockResolvedValue({status});
+    const read = createRetailVerificationFetcher(true, {fetchImpl, sleep:async () => {}});
+    expect((await read("https://shop.example/products/test.js")).status).toBe(status);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("paces different Shopify stores together without delaying unrelated retailers", async () => {
     vi.useFakeTimers();
     try {

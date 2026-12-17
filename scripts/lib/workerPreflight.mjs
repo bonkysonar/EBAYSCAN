@@ -38,7 +38,8 @@ export async function checkTransport(request = fetch, wait = ms => new Promise(r
     const result = await Promise.all([RETAIL_PUBLICATION_ORIGIN, "https://api.ebay.com", "https://store.bluenote.com"]
       .map(async url => {
         try {
-          const response = await request(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(4000) });
+          // Keep a quick first probe. Allow a cold connection to complete on the existing retry.
+          const response = await request(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(round ? 12000 : 4000) });
           return response.status > 0;
         } catch { return false; }
       }));

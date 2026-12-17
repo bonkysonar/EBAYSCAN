@@ -10,7 +10,7 @@ import { mergeResearchSoldEvidence } from "./lib/soldResearchWindow.mjs";
 import { verifyRetailOffers } from "./lib/retailOfferVerification.mjs";
 import { refreshEbayPurchaseOffers } from "./lib/ebayOfferVerification.mjs";
 import { retailerArtistConflict } from "./lib/retailIdentity.mjs";
-import { createPoliteFetcher } from "./lib/politeHttp.mjs";
+import { createRetailVerificationFetcher } from "./lib/politeHttp.mjs";
 import { deferredResearch, rememberResearch } from "./lib/researchMemory.mjs";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
@@ -90,12 +90,7 @@ let curatedProducts = retained.map((find) => localIndex ? revalidateCandidateLoc
   ),
 );
 if (Number(String(payload.runManifest?.scannerVersion ?? "").split("/").at(-1)) >= 4) {
-  const fetchRetail = createPoliteFetcher({
-    maxConcurrency: 2,
-    minHostDelayMs: 1200,
-    maxRetries: 0,
-    requestTimeoutMs: 12000,
-  });
+  const fetchRetail = createRetailVerificationFetcher(!!payload.profitHunt, { requestTimeoutMs: 12000 });
   curatedProducts = curatedProducts.map((find) => {
     let observed = browserVerifiedRetailOffer(find, browserCaptures, new Date(curatedAt));
     if (!observed) return find;
