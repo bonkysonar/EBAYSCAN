@@ -9,7 +9,7 @@ import { repairRetailCandidateIdentity } from "./lib/retailIdentityRepairs.mjs";
 import { researchSelection } from "./lib/researchExclusions.mjs";
 import { verifyRetailOffers } from "./lib/retailOfferVerification.mjs";
 import { resetPressingActiveEvidence, resetPressingSoldEvidence } from "./lib/productResearchCuration.mjs";
-import { createPoliteFetcher } from "./lib/politeHttp.mjs";
+import { createRetailVerificationFetcher } from "./lib/politeHttp.mjs";
 
 beginResearchWrite();
 // Read-only API repair for the retained research pool. A listing's promotional
@@ -30,7 +30,7 @@ const missingBarcodes = researchSelection(payload).included.filter(find =>
   find.shopifyVariantId && !find.barcode && find.identityStatus === "resolved" && retailEligibility(find).eligible);
 const pressingUpdates = new Map();
 if (missingBarcodes.length) {
-  const fetchRetail = createPoliteFetcher({ maxConcurrency: 2, minHostDelayMs: 1200, maxRetries: 0, requestTimeoutMs: 10000 });
+  const fetchRetail = createRetailVerificationFetcher(!!payload.profitHunt, { requestTimeoutMs: 10000 });
   const verified = await verifyRetailOffers(missingBarcodes, async url => {
     const response = await fetchRetail(url, { headers: { accept: "application/json" } });
     if (!response.ok) throw new Error("HTTP " + response.status);
