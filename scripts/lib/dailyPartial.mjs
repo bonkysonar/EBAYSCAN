@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { repeatedSoldFilters } from "./repeatedSoldFilters.mjs";
 import { publicNotice } from "./dailyBackup.mjs";
 import { digest, frozenSelection, localReasons, pendingTasks, policy } from "./dailyRecovery.mjs";
 import { atomicJson } from "./retailResearchSession.mjs";
@@ -26,7 +27,7 @@ export function exclusionFor(draft, find, reason, reviewedAt) {
 
 // Only settle still-open, single-offer tasks in a refreshed plan. The full
 // frozen cohort stays intact. Replan and validate every surviving window.
-export function isolatedExclusions(state, draft, plan, now = Date.now()) {
+export function isolatedExclusions(state, draft, plan, now = Date.now(), reports) {
   const rows = draft.researchCandidates;
   const attempt = state.attempts.at(-1);
   if (!attempt || state.proof || !draft.profitHunt || draft.phase !== "scan" ||
@@ -45,13 +46,18 @@ export function isolatedExclusions(state, draft, plan, now = Date.now()) {
   if (manifest?.runId !== draft.runId || manifest.sources !== frozen.sources ||
       digest(manifest.selection) !== digest(frozen.selection)) throw Error("Daily partial identity conflict");
   const skips = [];
+  let corroborated;
   for (const id of new Set(tasks.map(task => task.findIds[0]))) {
     const find = rows.find(row => row.id === id);
     if (!find) return [];
-    const block = state.blocks?.find(row => boundBlock(row, attempt, candidateIdentity(find), now) &&
+    let block = state.blocks?.find(row => boundBlock(row, attempt, candidateIdentity(find), now) &&
       tasks.some(task => task.id === row.id && task.findIds[0] === id &&
         (task.kind === "edition") === (row.reason === "edition_unresolved")));
-    if (!block) return [];
+    if (!block) {
+      corroborated ??= repeatedSoldFilters(state, draft, plan, reports, now);
+      block = corroborated.get(id);
+      if (!block) return [];
+    }
     skips.push(exclusionFor(draft, find, block.reason === "edition_unresolved" ?
       "unverifiable_edition" : "unverifiable_sold_controls", block.observedAt));
   }
@@ -93,7 +99,7 @@ export function installExclusions(context, draft, plan, exclusions) {
   atomicJson(context.draftPath, next);
 }
 
-export function assertPartialFinal(state, draft, final, now = Date.now()) {
+export function assertPartialFinal(state, draft, final, now = Date.now(), context) {
   const { included, excluded } = researchSelection(draft);
   const products = final.finds.filter(row => row.opportunityType !== "sitewide_sale");
   const manifest = state.activeManifest ?? state.manifest;
@@ -112,6 +118,21 @@ export function assertPartialFinal(state, draft, final, now = Date.now()) {
     } else if (state.blocks?.some(block => block.observedAt === row.reviewedAt &&
         (block.reason === "edition_unresolved") === (row.reason === "unverifiable_edition") &&
         state.attempts.some(attempt => boundBlock(block, attempt, row.candidateIdentity, now)))) continue;
+    // Replay the pre-exclusion plan against the original diagnostics and
+    // the surviving accepted captures. The skip ledger alone proves nothing.
+    if (context && row.reason === "unverifiable_sold_controls") {
+      const reports = dirname(context.draftPath);
+      const path = join(reports, "before-skip-" + draft.runId + "-" + excluded.length + ".json");
+      if (existsSync(path)) {
+        const original = read(path);
+        const surviving = read(context.planPath);
+        const matches = original.plan.completed.every(task => surviving.completed.some(t =>
+          t.taskId === task.taskId && t.acceptedAt === task.acceptedAt && t.query === task.query &&
+          digest(t.findIds) === digest(task.findIds)));
+        if (matches && digest(original.exclusions) === digest(excluded) &&
+            digest(isolatedExclusions(state, original.draft, original.plan, now, reports)) === digest(excluded)) continue;
+      }
+    }
     throw Error("Missing isolated failure evidence");
   }
 }

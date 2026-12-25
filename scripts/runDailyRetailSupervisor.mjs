@@ -141,7 +141,7 @@ function captureProgress(context) {
 
 async function settleIsolated(context, work, deadline) {
   const { draft, plan } = work;
-  const exclusions = isolatedExclusions(state, draft, plan);
+  const exclusions = isolatedExclusions(state, draft, plan, Date.now(), reports);
   if (!exclusions.length) return work;
   const endWrite = beginResearchWrite();
   try { installExclusions(context, draft, plan, exclusions); }
@@ -257,7 +257,7 @@ async function publish(context, deadline) {
   if (state.manifest.selection.length !== final.researchProgress.selected)
     throw Error("Research incomplete for the selected offers");
   if (!state.metrics.full || draft.researchExclusions?.length || final.researchExclusions?.length)
-    assertPartialFinal(state, draft, final);
+    assertPartialFinal(state, draft, final, Date.now(), context);
   if (!state.manifest.selection.length) throw Error("No selected offers for daily research");
   state.coverage = { selected: final.researchProgress.selected, excluded: final.researchProgress.excluded ?? 0,
     sources: final.sourceReports.length, impaired: final.sourceReports.filter(report =>
@@ -470,7 +470,7 @@ async function work() {
     if (["capture_incomplete", "edition_unresolved"].includes(args.code)) {
       live();
       const { next, blocked, retryLater, draft, plan } = captureProgress(contextForDay());
-      if (!next && (chooseBackup(state, draft, plan) || isolatedExclusions(state, draft, plan).length) &&
+      if (!next && (chooseBackup(state, draft, plan) || isolatedExclusions(state, draft, plan, Date.now(), reports).length) &&
           readResearchSession(cwd)?.phase === "research") return run();
       if (next) return { action: "research", next, reason: "independent_work_remaining" };
       if (!blocked && !retryLater) throw Error("Resume the owned workflow and verify its research plan");
