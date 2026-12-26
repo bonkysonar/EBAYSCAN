@@ -43,16 +43,39 @@ export function recoveryPlan(plan, state) {
   const current = history.filter(row => row.attempt === attempt.number);
   const blocked = new Set(current.map(row => row.id));
   const prior = new Set(history.map(row => row.id));
+  const searches = new Map([...plan.entries, ...(plan.completed ?? [])].map(row => [row.taskId, row]));
   const tasks = pendingTasks(plan);
+  // A complete empty search can stand on its own. Try the remaining options
+  // before edition review, without making them required publication windows.
+  const optional = (plan.completed ?? []).filter(row => row.nextSearchIndex > 0).map(row => ({
+    id: row.taskId, kind: "collect", days: row.periodDays, findIds: row.findIds, optional: true,
+  }));
   const isolated = new Set(tasks.filter(task => task.findIds.length === 1 &&
     current.some(row => row.id === task.id && row.isolated && row.offers.length === 1)).map(task => task.findIds[0]));
-  const choices = tasks.filter(task => !blocked.has(task.id) &&
-    !(task.findIds.length === 1 && isolated.has(task.findIds[0])))
-    .sort((a,b) => Number(prior.has(a.id)) - Number(prior.has(b.id)));
+  const available = tasks.filter(task => !blocked.has(task.id) &&
+    !(task.findIds.length === 1 && isolated.has(task.findIds[0])));
+  const choices = [...available, ...optional.filter(task => !isolated.has(task.findIds[0]))].flatMap(task => {
+    const row = searches.get(task.id);
+    if (!row?.searches?.length) return [task];
+    const repair = state.searchRepairs?.findLast(entry => entry.id === task.id &&
+      entry.binding === row.searches[1].searchFor);
+    const index = Math.max(row.nextSearchIndex ?? 0, repair?.nextIndex ?? 0);
+    if (task.optional && index >= row.searches.length) return [];
+    const search = row.searches[Math.min(index, row.searches.length - 1)];
+    return [{ ...task, search }];
+  });
+  const broadening = new Set(choices.filter(task => task.optional).flatMap(task => task.findIds));
+  const priority = task => {
+    if (task.kind === "edition" && broadening.has(task.findIds[0])) return 4;
+    if (task.optional) return 3;
+    if (prior.has(task.id)) return 2;
+    return task.search?.index ? 1 : 0;
+  };
+  choices.sort((a,b) => priority(a) - priority(b));
   const next = choices[0];
-  return { next: next ? { ...next, strategy: prior.has(next.id) ? "fresh_tab_recheck" :
+  return { next: next ? { ...next, strategy: next.search?.index ? "simpler_search" : prior.has(next.id) ? "fresh_tab_recheck" :
     next.kind === "repair_capture" ? "repair_saved_pages" : "observe" } : null,
-    remaining: choices.length, blocked: tasks.length - choices.length, retryLater: plan.retryLater?.length ?? 0 };
+    remaining: choices.length, blocked: tasks.length - available.length, retryLater: plan.retryLater?.length ?? 0 };
 }
 
 export function recordBlockedTask(state, plan, draft, diagnostic, session, owner, now = Date.now()) {
@@ -71,6 +94,20 @@ export function recordBlockedTask(state, plan, draft, diagnostic, session, owner
     throw Error("Need fresh verified recovery evidence for the next owned task");
   const offers = draft.researchCandidates.filter(row => next.findIds.includes(row.id)).map(candidateIdentity);
   if (!offers.length) throw Error("Foreign task identity");
+  if (next.search) {
+    if (session.blockerCode || diagnostic.query !== next.search.query || diagnostic.searchFor !== next.search.searchFor)
+      throw Error("Need a diagnostic for the exact current search and a healthy browser session");
+    const task = (next.optional ? plan.completed : plan.entries).find(row => row.taskId === next.id);
+    const advance = diagnostic.reason === "filters_unverified" && next.search.index + 1 < task.searches.length;
+    if (advance || next.optional) {
+      // A search step is neither an offer failure nor permission to exclude
+      // or suppress it. Save only opaque identities in the control journal.
+      (state.searchRepairs ??= []).push({ id: next.id, attempt: attempt.number,
+        binding: task.searches[1].searchFor, nextIndex: advance ? next.search.index + 1 : task.searches.length,
+        reason: diagnostic.reason, observedAt: diagnostic.observedAt, evidence: digest(diagnostic) });
+      return recoveryPlan(plan, state);
+    }
+  }
   const row = { id: next.id, attempt: attempt.number, offers, reason: diagnostic.reason,
     observedAt: diagnostic.observedAt, evidence: digest(diagnostic), policy,
     isolated: diagnostic.scope === "single_offer" && diagnostic.serviceHealthy === true &&

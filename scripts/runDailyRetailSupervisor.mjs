@@ -225,10 +225,12 @@ async function run() {
       }
       const { next, remaining, blocked, retryLater } = work;
       if (!state.updated) throw Error("No verified source coverage");
-      try { assertResearchReady(state.progress, state.queue); } catch {
+      const researchAction = () => {
         return { action: "research", next, remaining, blocked, retryLater, attempt: attempt.number, deadline: attempt.deadline, priorFailure: attempt.priorFailure,
           contextPath: context.contextPath, draftPath: context.draftPath, checkpointPath: context.checkpointPath, planPath: context.planPath };
-      }
+      };
+      if (next?.optional) return researchAction();
+      try { assertResearchReady(state.progress, state.queue); } catch { return researchAction(); }
       move(attempt, "validation");
       await workflow("--finish=" + context.contextPath, attempt.deadline);
       context = contextForDay();
@@ -268,7 +270,8 @@ async function publish(context, deadline) {
   const proof = await publishDailyFinal({ ...context, deadline }, final);
   recordPublication(state, proof, Date.now());
   save();
-  return { action: "published", proof, completed:state.progress.completed, skipped:state.coverage.excluded };
+  return { action: "published", proof, completed:state.progress.completed, skipped:state.coverage.excluded,
+    limitedCoverage: state.progress.limitedCoverage ?? 0 };
 }
 
 // Manual reconciliation only. Never claim another attempt, discover offers,
@@ -312,7 +315,8 @@ function syncWatchdog() {
   const dir = join(watchdogRoot, "outputs", "automation-watchdog", "private");
   const revision = state.previousProof ? "-reconciled-" + state.attempts.length : "";
   const path = join(dir, "events", id + "-" + day + revision + (verified ? "-published.json" : "-down.json"));
-  const partialCoverage = Boolean(state.coverage?.impaired?.length || state.coverage?.excluded || !state.metrics?.full);
+  const partialCoverage = Boolean(state.coverage?.impaired?.length || state.coverage?.excluded ||
+    state.progress?.limitedCoverage || !state.metrics?.full);
   try {
     if (!existsSync(path)) atomicJson(path, { jobId: id, observedAt: new Date().toISOString(), ...(verified ? { completedAt: when } : {}),
       verified, state: verified ? (partialCoverage ? "warning" : "succeeded") : "failed", runId: state.runId, evidencePath: file,
@@ -463,7 +467,7 @@ async function work() {
     const result = recordBlockedTask(state, plan, draft, load(path), readResearchSession(cwd), owner);
     save();
     // Reimport saved pages before choosing a reserve or isolating the offer.
-    if (state.blocks.at(-1).isolated && !result.next) return run();
+    if (!result.next && (state.blocks?.at(-1)?.isolated || !result.blocked && !result.retryLater)) return run();
     return { action: "research", ...result, deadline: live().deadline, planPath: context.planPath };
   }
   if (action === "fail") {

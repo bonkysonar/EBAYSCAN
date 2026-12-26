@@ -1,5 +1,5 @@
 import { buildSoldResearchQueryVariants } from "../../src/lib/arbitrage/soldResearchLinks.mjs";
-import { parseProductResearchRow } from "./productResearchCuration.mjs";
+import { parseProductResearchRow } from "./soldRow.mjs";
 
 const DAY = 86_400_000;
 const SCOPE = "provisional_album_across_pressings";
@@ -12,6 +12,7 @@ export function createAlbumPriceBenchmarkIndex(captures = {}, now = Date.now()) 
   const pages = new Map();
   if (captures.captureMethod === "visible_browser") {
     for (const page of captures.pages ?? []) {
+      if (page.searchFor != null) continue;
       const window = observedWindow(page.observedWindow);
       if (!window || !validCapture(page, window, now)) continue;
       const group = pages.get(key(page.query)) ?? [];

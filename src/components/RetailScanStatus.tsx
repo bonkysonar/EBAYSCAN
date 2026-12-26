@@ -78,6 +78,9 @@ export function RetailScanStatus({
         </p>
       ) : null}
       {attempt?.message ? <p role="status">{attempt.message}</p> : null}
+      {payload?.researchCoverage?.limitedCoverage ? (
+        <p role="status">Limited search coverage for {payload.researchCoverage.limitedCoverage} {payload.researchCoverage.limitedCoverage === 1 ? "offer" : "offers"}. Some searches could not be verified. Demand remains unknown for those windows.</p>
+      ) : null}
       {latestUpdateProgress ? (
         <ResearchSummary label="Latest published update" progress={latestUpdateProgress} />
       ) : payload?.researchProgress ? (

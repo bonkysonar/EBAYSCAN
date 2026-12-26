@@ -311,6 +311,7 @@ export type ArbitrageFind = {
     totalSold: number;
   }>;
   ebayResearchStatus?: "failed" | "no_rows" | "pending" | "validated";
+  limitedSearchWindows?: number[];
   ebayResearchSearchComplete?: boolean;
   ebayResearchCompletionVersion?: number;
   ebayResearchUpdatedAt?: string;
@@ -539,6 +540,7 @@ export type ArbitrageResearchProgress = {
   completed: number;
   validated: number;
   noRows: number;
+  limitedCoverage?: number;
   failed: number;
   pending: number;
   researchedRows: number;
@@ -561,7 +563,7 @@ export type ArbitrageImportPayload = {
   researchExclusions?: Array<{runId: string; findId: string; candidateIdentity: string; slot?: number; label?: string;
     reason: "unverifiable_sold_controls" | "unverifiable_edition" | "unverifiable_active";
     outcome: "excluded_unpriceable"; reviewedAt: string; recoveryAttempted: true; evidenceVerified: false}>;
-  researchCoverage?: {status: "partial" | "complete"; excluded: number; reason: string};
+  researchCoverage?: {status: "partial" | "complete"; excluded: number; limitedCoverage?: number; reason: string};
   discoveryAudit?: {
     status: string;
     searches: Array<{ query: string; url: string; capturedAt: string; status: string; resultCount: number }>;

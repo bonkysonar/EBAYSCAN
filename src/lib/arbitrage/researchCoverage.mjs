@@ -11,6 +11,7 @@ export function publishedResearchProgress(finds, now = Date.now()) {
       continue;
     }
     counts.completed++;
+    if (find.limitedSearchWindows?.length) counts.limitedCoverage = (counts.limitedCoverage ?? 0) + 1;
     if (find.ebayResearchStatus === "validated") {
       counts.validated++;
       counts.researchedRows += find.ebayResearchRows?.length ?? 0;
