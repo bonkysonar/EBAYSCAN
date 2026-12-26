@@ -11,7 +11,7 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { publicationPreflight, publicationRequest } from "./lib/retailPublicationClient.mjs";
-import { pacificDate } from "./lib/dailyRetailSupervisor.mjs";
+import { expiredAcquisition, pacificDate } from "./lib/dailyRetailSupervisor.mjs";
 import { createRetailAttempt, retailAttemptStatus } from "./lib/retailAttemptStatus.mjs";
 import { atomicJson, beginResearchWrite, readResearchSession, updateResearchSession } from "./lib/retailResearchSession.mjs";
 import { resumableResearchWorkflow, carryUnfinishedResearch, carryResearchCheckpoint } from "./lib/retailResearchBacklog.mjs";
@@ -124,13 +124,17 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
         return match && pacificDate(Number(match[1])) === today;
       })
         .map(name => JSON.parse(readFileSync(join(dir, name), "utf8")))
-        .find(saved => saved.dailyDealDate === today && saved.draftPath && existsSync(saved.draftPath));
-      if (previous?.planPath || previous?.validatedAt) {
+        .find(saved => saved.dailyDealDate === today && !saved.supersededByRunId && saved.draftPath && existsSync(saved.draftPath));
+      const renewal = args.get("renewExpired");
+      if (renewal && (!previous || previous.runId !== renewal || session?.workflowRunId !== renewal ||
+          !priorWorkflows.some(({draft}) => draft.runId === renewal && expiredAcquisition(previous, draft, Date.now()))))
+        throw Error("No matching expired daily acquisition");
+      if (!renewal && (previous?.planPath || previous?.validatedAt)) {
         console.log(JSON.stringify({ reused: true, contextPath: previous.contextPath, draftPath: previous.draftPath,
           planPath: previous.planPath, status: previous.status }, null, 2));
         process.exit(0);
       }
-      if (previous) {
+      if (previous && !renewal) {
         throw new Error(`Discovery already saved. Resume the exact context to finish preparing research: ${previous.contextPath}`);
       }
     }

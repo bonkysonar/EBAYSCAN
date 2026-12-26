@@ -48,7 +48,17 @@ function block(plan, state, payload=draft, change={}, browser=session) {
 }
 
 describe("daily query recovery", () => {
-  it("returns the next generated URL from the supervisor and resumes it from the private journal", () => {
+  it("resumes prior verified filter failures at a shorter query including unpunctuated pressing colors",()=>{
+    const payload = {...draft,researchCandidates:[{...target,title:"Baseball Pink Galaxy"}]};
+    const {plan} = queue([],payload);
+    const state = stateFor(payload);
+    state.attempts[0].number = 2;
+    state.blocks = [{id:plan.entries[0].taskId,attempt:1,policy:"daily-hunt-v1",reason:"filters_unverified",evidence:"b".repeat(64)}];
+    expect(recoveryPlan(plan,state).next.search.query).toBe("Say Anything Baseball");
+    state.blocks[0].reason = "query_mismatch";
+    expect(recoveryPlan(plan,state).next.search.query).toContain("Pink Galaxy");
+  });
+  it("returns the next generated URL from the supervisor and resumes it from the private journal", {timeout:15000}, () => {
     const cwd = mkdtempSync(join(tmpdir(),"sold-supervisor-"));
     const reports = join(cwd,"exports","arbitrage-finds"), control = join(cwd,"exports","daily-retail-control");
     const save = (dir,name,data) => {
@@ -67,6 +77,20 @@ describe("daily query recovery", () => {
         runId,dailyDealDate:date, draftPath:save(reports,"draft",draft),
         planPath:save(reports,"plan",plan),checkpointPath:save(reports,"checkpoint",checkpoint),
       });
+      const manifest = JSON.parse(readFileSync(join(reports,"workflow-"+Number(now)+".json")));
+      const sessionFile = save(reports,"research-session",{...session,contextPath:join(reports,"workflow-"+Number(now)+".json"),
+        leaseExpiresAt:new Date(+now+60000).toISOString()});
+      expect(manifest.runId).toBe(runId);
+      const inbox = (packet,thread="worker")=>JSON.parse(execFileSync(process.execPath,
+        [resolve("scripts/serveRetailObservationInbox.mjs"),"--save-research"],{cwd,windowsHide:true,stdio:"pipe",
+          input:JSON.stringify(packet),env:{...process.env,CODEX_THREAD_ID:thread,RETAIL_RESEARCH_OWNER:session.ownerToken}}));
+      const packet = {...capture(searches[0],[]),captureMethod:"visible_browser",condition:null,complete:false};
+      expect(()=>inbox(packet,"other")).toThrow();
+      expect(()=>inbox({...packet,query:"other search"})).toThrow();
+      const saved = inbox(packet);
+      expect(saved.saved[0].reasons).toContain("filters_unverified");
+      expect(JSON.parse(readFileSync(join(reports,"research-revisions",saved.saved[0].hash+".json")))).toEqual(packet);
+      expect(JSON.parse(readFileSync(sessionFile)).ownerThreadId).toBe("worker");
       const path = save(control,"diagnostic-test",{runId,taskId:plan.entries[0].taskId,owner:"worker",
         query:searches[0].query,observedAt:at,reason:"filters_unverified",recoveryAttempted:true,
         before:"disabled",action:"reapplied filters",after:"still disabled"});

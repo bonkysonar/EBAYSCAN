@@ -24,7 +24,7 @@ export function scoreTrial(states, now = Date.now()) {
     const full = !!verified && correctSelection && state.metrics?.full && !state.progress?.limitedCoverage &&
       completeResearch(state.progress, state.queue);
     const counted = !!full && !assisted && onTime(proof.publishedAt, day);
-    const outcome = !state ? "missing" : !proof ? state.alert ? "failed" : "unconfirmed" :
+    const outcome = !state ? "missing" : !proof ? state.alert || state.repair?.status === "pending" ? "failed" : "unconfirmed" :
       !verified ? "unconfirmed" : !full ? "partial" : assisted ? "assisted" : counted ? "passed" : "late";
     for (const album of active?.albums ?? []) {
       slots++;

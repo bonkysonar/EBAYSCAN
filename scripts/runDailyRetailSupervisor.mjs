@@ -9,7 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { acquireResearchMutex, acquireResearchSession, atomicJson, beginResearchWrite, readResearchSession, updateResearchSession } from "./lib/retailResearchSession.mjs";
 import { repairRetailCheckpoint } from "./lib/repairRetailCheckpoint.mjs";
 import { assertResearchReady } from "./lib/retailWorkflowState.mjs";
-import { claimAlert, claimAttempt, confirmAlert, failAttempt, failureCode, newCycle, pacificDate, recordPublication } from "./lib/dailyRetailSupervisor.mjs";
+import { adoptSuccessor, expiredAcquisition, claimAttempt, matchesAttempt, failAttempt, failureCode, newCycle, pacificDate, recordPublication } from "./lib/dailyRetailSupervisor.mjs";
 import { publishDailyFinal, readHostedReport } from "./lib/verifiedRetailPublication.mjs";
 import { publicationRequest } from "./lib/retailPublicationClient.mjs";
 
@@ -22,7 +22,7 @@ const day = args.day ?? pacificDate(new Date());
 const owner = process.env.CODEX_THREAD_ID;
 if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || (["run", "repair", "recover-partial"].includes(action) && day !== pacificDate(new Date())))
   throw Error("Scan attempts use the current Pacific calendar date");
-if (!["status", "alerts"].includes(action) && !/^[A-Za-z0-9_-]{1,100}$/.test(owner ?? "")) throw Error("This command requires its own chat ID");
+if (!["status", "alerts", "receipts", "alert", "confirm-email"].includes(action) && !/^[A-Za-z0-9_-]{1,100}$/.test(owner ?? "")) throw Error("This command requires its own chat ID");
 const file = join(cycles, day + ".json");
 const load = path => JSON.parse(readFileSync(path, "utf8"));
 mkdirSync(cycles, { recursive: true });
@@ -81,7 +81,8 @@ async function workflow(argument, deadline) {
   try {
     await new Promise((ok, reject) => {
       const child = spawn(process.execPath, ["scripts/runRetailWorkflow.mjs", argument, "--localOnly",
-        ...(action === "recover-partial" ? ["--savedResearch"] : [])], {
+        ...(action === "recover-partial" ? ["--savedResearch"] : []),
+        ...(argument === "--dailyDeals" && state.renewing ? ["--renewExpired=" + state.renewing] : [])], {
         cwd, env: process.env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
         detached: process.platform !== "win32",
       });
@@ -150,6 +151,14 @@ async function settleIsolated(context, work, deadline) {
   return captureProgress(contextForDay());
 }
 
+function resumeSuccessor(context) {
+  if (!state.renewing || context?.runId === state.renewing) return;
+  const previous = readdirSync(reports).filter(name => /^workflow-\d{13}\.json$/.test(name))
+    .map(name => load(join(reports, name))).find(item => item.runId === state.renewing);
+  adoptSuccessor(state, previous, context, load(context.draftPath));
+  save();
+}
+
 async function run() {
   // During rollout an earlier unsupervised attempt may already have finished
   // today's scan. Count that real attempt and carry its exact validated final.
@@ -163,8 +172,15 @@ async function run() {
       save();
     }
   }
-  if (state.attempts.at(-1)?.failure === "approval_denied" && !state.alert && !state.proof)
-    return { action: "approval_required", retry: "stop_until_authorized" };
+  // Classify a pre-upgrade rejection only after an exact owner/run match.
+  // New journals capture the operation when the worker records the failure.
+  if (args.localInboxOwner) {
+    const last = state.attempts.at(-1);
+    if (action !== "repair" || args.scheduled || state.proof || last?.owner !== args.localInboxOwner ||
+        last.failure !== "approval_denied" || !last.endedAt || last.operation || last.stage !== "research" ||
+        !state.runId || contextForDay()?.runId !== state.runId) throw Error("Wrong local inbox incident");
+    Object.assign(last, { operation: "local_inbox", classifiedBy: owner, classifiedAt: new Date().toISOString() });
+  }
   const claim = claimAttempt(state, owner, Date.now());
   save();
   if (claim.action !== "work") return claim;
@@ -174,6 +190,24 @@ async function run() {
     attempt.release = release;
     attempt.scheduled = args.scheduled === "true" || attempt.scheduled === true;
     let context = contextForDay();
+    resumeSuccessor(context);
+    if (context && expiredAcquisition(context, load(context.draftPath), Date.now())) {
+      if (state.runId && state.runId !== context.runId) throw Error("Daily renewal identity conflict");
+      const hosted = await readHostedReport();
+      if (hosted?.runId === context.runId) {
+        if (!context.validatedAt) throw Error("Hosted publication identity conflict");
+        const proof = await publishDailyFinal(context, load(context.finalPath), { allowWrite: false, read: async () => hosted });
+        if (!proof) throw Error("Unconfirmed hosted readback");
+        recordPublication(state, proof, Date.now());
+        save();
+        return { action: "published", proof };
+      }
+      if (Date.parse(hosted?.createdAt) >= Date.parse(load(context.draftPath).createdAt))
+        throw Error("A newer hosted publication exists");
+      state.renewing = context.runId;
+      save();
+      context = null;
+    }
     if (!context?.validatedAt) {
       move(attempt, context ? "research" : "discovery");
       if (!attempt.probes && (readResearchSession(cwd)?.binding || existsSync(join(cycles, "browser-binding.json")))) {
@@ -198,6 +232,7 @@ async function run() {
       }
       await workflow(context ? "--resume=" + context.contextPath : "--dailyDeals", attempt.deadline);
       context = contextForDay();
+      resumeSuccessor(context);
       if (!context?.planPath) throw Error("Workflow did not produce its daily research plan");
       state.runId = context.runId;
       move(attempt, "research");
@@ -241,7 +276,7 @@ async function run() {
     const code = failureCode(error, attempt.stage);
     failAttempt(state, owner, code, Date.now());
     save();
-    return { action: state.alert ? "check_alert" : "await_repair", attempt: attempt.number, stage: attempt.stage,
+    return { action: "await_repair", attempt: attempt.number, stage: attempt.stage,
       failure: code, detail: String(error.message).split("\n").filter(line => !line.trim().startsWith("at ")).slice(0, 2).join(" ").slice(0, 350) };
   }
 }
@@ -281,7 +316,7 @@ async function recoverPartial() {
   if (state.proof) return repair();
   let context = contextForDay();
   if (!context?.localOnly || context.runId !== state.runId || context.publishedAt ||
-      state.alert?.status !== "delivered" || state.attempts.length !== 3 ||
+      state.attempts.length < 3 ||
       !state.attempts.every(row => row.endedAt) || readResearchSession(cwd)?.ownerToken ||
       !["capture_incomplete","edition_unresolved"].includes(state.attempts.at(-1).failure))
     throw Error("No exhausted, reconciled daily research incident available");
@@ -307,13 +342,14 @@ async function recoverPartial() {
 }
 
 function syncWatchdog() {
-  if (!state.proof && !state.alert) return null;
-  if (state.watchdog?.recorded && state.watchdog.verified === Boolean(state.proof)) return state.watchdog;
+  const pending = state.repair?.status === "pending" ? state.repair : null;
+  if (!state.proof && !pending && !state.alert) return null;
+  if (state.watchdog?.recorded && state.watchdog.verified === Boolean(state.proof) && (!pending || state.watchdog.attempt === pending.attempt)) return state.watchdog;
   const verified = Boolean(state.proof);
-  const when = verified ? state.proof.publishedAt : state.alert.createdAt;
+  const when = verified ? state.proof.publishedAt : pending?.updatedAt ?? state.alert.createdAt;
   const id = "daily-vinyl-retail-arbitrage-scan";
   const dir = join(watchdogRoot, "outputs", "automation-watchdog", "private");
-  const revision = state.previousProof ? "-reconciled-" + state.attempts.length : "";
+  const revision = pending ? "-attempt-" + pending.attempt : state.previousProof ? "-reconciled-" + state.attempts.length : "";
   const path = join(dir, "events", id + "-" + day + revision + (verified ? "-published.json" : "-down.json"));
   const partialCoverage = Boolean(state.coverage?.impaired?.length || state.coverage?.excluded ||
     state.progress?.limitedCoverage || !state.metrics?.full);
@@ -321,7 +357,7 @@ function syncWatchdog() {
     if (!existsSync(path)) atomicJson(path, { jobId: id, observedAt: new Date().toISOString(), ...(verified ? { completedAt: when } : {}),
       verified, state: verified ? (partialCoverage ? "warning" : "succeeded") : "failed", runId: state.runId, evidencePath: file,
       summary: verified ? "Daily source update published and verified by hosted run ID and content hashes." + (partialCoverage ? " Coverage is partial." : "")
-        : "Daily scanner exhausted three attempts. Last failure: " + state.attempts.at(-1).failure });
+        : "Automatic repair pending. Last failure: " + state.attempts.at(-1).failure });
     const stored = existsSync(join(dir, "state.json")) ? load(join(dir, "state.json")).jobs?.[id] : null;
     const event = load(path);
     if (!stored || Date.parse(stored.observedAt) < Date.parse(event.observedAt) ||
@@ -330,7 +366,7 @@ function syncWatchdog() {
         { cwd: watchdogRoot, encoding: "utf8", windowsHide: true, timeout: 10000 });
       if (result.status !== 0 || JSON.parse(result.stdout).recorded !== true) throw Error("Watchdog processor rejected the event");
     }
-    state.watchdog = { recorded: true, verified, path };
+    state.watchdog = { recorded: true, verified, path, attempt: pending?.attempt };
   } catch { state.watchdog = { recorded: false, verified, path, retry: "watchdog_receipt" }; }
   save();
   return state.watchdog;
@@ -402,7 +438,7 @@ async function syncHostedStatus() {
     attempt.stage === "discovery" ? "running" : "research";
   const runId = state.proof?.runId ?? state.runId ?? "daily-" + day;
   const startedAt = attempt.startedAt;
-  const final = state.proof || state.alert;
+  const final = state.proof || attempt.endedAt;
   const key = digest([startedAt, runId, status, !!state.recheckPending]);
   if (final && !state.proof && state.hostedStatus?.recorded && state.hostedStatus.key === key) return state.hostedStatus;
   if (!attempt.endedAt && !state.proof && attempt.owner === owner) {
@@ -412,8 +448,8 @@ async function syncHostedStatus() {
   try {
     const read = async () => (await publicationRequest("/api/arbitrage/operations")).json();
     const previous = await read();
-    if (state.proof && previous.runId === runId && previous.startedAt === startedAt &&
-        previous.status === status && previous.attempt === attempt.number &&
+    if (state.proof && previous.runId === runId && matchesAttempt(previous, attempt) &&
+        previous.status === status &&
         previous.backupSlot === state.substitution?.slot &&
         previous.proof?.inputHash === state.proof.inputHash && previous.proof.payloadHash === state.proof.payloadHash &&
         previous.proof.publishedAt === state.proof.publishedAt && !!previous.recheckPending === !!state.recheckPending) {
@@ -427,7 +463,7 @@ async function syncHostedStatus() {
         updatedSourceCount: state.updated, researchProgress: state.progress, researchQueue: state.queue } });
       const result = await read();
       state.hostedStatus = { key, recorded: result.runId === runId && result.status === status &&
-        result.startedAt === startedAt && result.attempt === attempt.number &&
+        matchesAttempt(result, attempt) &&
         result.backupSlot === state.substitution?.slot &&
         (!state.proof || result.proof?.payloadHash === state.proof.payloadHash) };
     }
@@ -438,15 +474,16 @@ async function syncHostedStatus() {
 
 function outstandingDays() {
   return readdirSync(cycles).filter(name => /^\d{4}-\d\d-\d\d\.json$/.test(name))
-    .map(name => load(join(cycles, name))).filter(s => missingReceipts(s) ||
-      (s.attempts.length === 3 && !s.proof && !s.attempts.at(-1).endedAt && Date.parse(s.attempts.at(-1).deadline) <= Date.now()))
+    .map(name => load(join(cycles, name))).filter(missingReceipts)
     .map(s => s.day);
 }
 
 async function work() {
   if (action === "status") return state;
   if (action === "preflight") return { action: "ready", release: verifyRelease(cwd), probes: await runProbes(cwd, true) };
-  if (action === "alerts") return { days: outstandingDays() };
+  if (["receipts","alerts"].includes(action)) return { days: outstandingDays() };
+  // Retired commands are inert even for old pending or ambiguous mail.
+  if (["alert","confirm-email"].includes(action)) return { action: "quiet" };
   if (action === "run") return run();
   if (action === "recover-partial") return recoverPartial();
   if (action === "repair") {
@@ -482,27 +519,8 @@ async function work() {
     if (args.code === "worker_deadline" && Date.now() < Date.parse(state.attempts.at(-1)?.deadline))
       throw Error("Attempt deadline is still active");
     if (!["browser_disconnected", "seller_authentication", "capture_incomplete", "edition_unresolved", "writer_busy", "worker_deadline", "approval_denied"].includes(args.code)) throw Error("Use a documented failure code");
-    failAttempt(state, owner, args.code, Date.now()); save();
-    return { action: state.alert ? "check_alert" : "await_repair" };
-  }
-  if (action === "alert") {
-    const last = state.attempts.at(-1);
-    if (last && !last.endedAt && Date.parse(last.deadline) <= Date.now()) failAttempt(state, last.owner, "worker_deadline", Date.now());
-    save();
-    if (state.alert && !state.proof) {
-      // Corrupt local artifacts or a read outage cannot suppress outage delivery.
-      try {
-        const context = contextForDay();
-        if (context?.validatedAt) {
-          const proof = await publishDailyFinal(context, load(context.finalPath), { allowWrite: false });
-          if (proof) recordPublication(state, proof, Date.now());
-        }
-      } catch { /* Only positive proof cancels the pending incident. */ }
-    }
-    const claim = claimAlert(state, owner, Date.now()); save(); return claim;
-  }
-  if (action === "confirm-email") {
-    confirmAlert(state, owner, args.token, args.receipt, Date.now()); save(); return { action: "email_confirmed" };
+    failAttempt(state, owner, args.code, Date.now(), args.operation); save();
+    return { action: "await_repair" };
   }
   if (action === "watchdog") {
     // A missing terminal receipt may predate the new journal fields.
@@ -518,7 +536,7 @@ async function work() {
     if (!state.proof) return { action: "no_publication" };
     return repair();
   }
-  throw Error("Usage: run | repair | pulse | block --evidence=... | fail --code=... | status | alerts | alert | confirm-email | watchdog | verify | recover-partial");
+  throw Error("Usage: run | repair | pulse | block --evidence=... | fail --code=... | status | receipts | watchdog | verify | recover-partial");
 }
 
 try {
@@ -527,16 +545,16 @@ try {
     // A release failure never erases an already persisted publication or incident.
     try { releaseOwnResearch(); } catch { outcome.cleanupPending = true; }
   }
-  if (!["status", "alerts", "preflight"].includes(action) && !["busy", "no_publication"].includes(outcome.action)) {
+  if (!["status","alerts","receipts","alert","confirm-email","preflight"].includes(action) && !["busy", "no_publication"].includes(outcome.action)) {
     outcome.localPublication = syncLocalPublication();
     outcome.watchdog = syncWatchdog();
-    if (day === pacificDate(Date.now()) || state.proof || state.alert) outcome.hostedStatus = await syncHostedStatus();
+    if (day === pacificDate(Date.now()) || state.proof || state.alert || state.repair?.status === "pending") outcome.hostedStatus = await syncHostedStatus();
   }
   if (action === "repair") {
     outcome.repairWorkerRecorded = recordRepairCheck(outcome);
     outcome.outstandingDays = outstandingDays();
   }
-  if (state.substitution && !["status","alerts","preflight"].includes(action))
+  if (state.substitution && !["status","alerts","receipts","alert","confirm-email","preflight"].includes(action))
     outcome.backup = { originalSlot:state.substitution.slot, originalOutcome:"blocked_unpriced", limit:1 };
   console.log(JSON.stringify(outcome));
 } finally { process.removeListener("exit", release); release(); }

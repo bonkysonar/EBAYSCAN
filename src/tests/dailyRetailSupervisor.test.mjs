@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { ATTEMPT_MS, claimAlert, claimAttempt, confirmAlert, failAttempt, newCycle, recordPublication } from "../../scripts/lib/dailyRetailSupervisor.mjs";
+import { ATTEMPT_MS, adoptSuccessor, expiredAcquisition, matchesAttempt, claimAttempt, failAttempt, newCycle, recordPublication } from "../../scripts/lib/dailyRetailSupervisor.mjs";
 import { hashJson, redactSensitivePublicationData } from "../../scripts/lib/retailPublicationIdentity.mjs";
 import { publishDailyFinal } from "../../scripts/lib/verifiedRetailPublication.mjs";
 import { repairRetailCheckpoint } from "../../scripts/lib/repairRetailCheckpoint.mjs";
@@ -45,7 +45,7 @@ describe("hosted daily publication", () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
-describe("daily recovery and outage delivery", () => {
+describe("continuous daily repair", () => {
   it("repairs a torn checkpoint from exact observed searches and preserves the damaged bytes", () => {
     const dir = mkdtempSync(join(tmpdir(), "vinyl-checkpoint-"));
     try {
@@ -65,7 +65,7 @@ describe("daily recovery and outage delivery", () => {
       expect(()=>repairRetailCheckpoint(ctx,new Date(now))).toThrow("Foreign");
     } finally { rmSync(dir,{recursive:true,force:true}); }
   });
-  it("counts a crashed worker once, fences overlapping owners and caps actual attempts at three", () => {
+  it("counts a crashed worker once, fences overlapping owners and continues past three attempts", () => {
     const state = newCycle("2026-12-01");
     expect(claimAttempt(state, "first", now).attempt).toBe(1);
     expect(claimAttempt(state, "first", now + 10).attempt).toBe(1);
@@ -77,30 +77,57 @@ describe("daily recovery and outage delivery", () => {
     failAttempt(state, "second", "capture_incomplete", now + ATTEMPT_MS);
     expect(claimAttempt(state, "second", now + ATTEMPT_MS).action).toBe("await_repair");
     claimAttempt(state, "third", now + ATTEMPT_MS);
-    expect(claimAttempt(state, "fourth", now + 2 * ATTEMPT_MS).action).toBe("check_alert");
-    expect(state.attempts).toHaveLength(3);
-    expect(state.alert.status).toBe("pending");
-    const email = claimAlert(state, "mailer", now + 2 * ATTEMPT_MS);
-    expect(email.action).toBe("send_email");
-    expect(claimAlert(state, "other", now + 2 * ATTEMPT_MS).action).toBe("busy");
-    const recovery = claimAlert(state, "other", now + 3 * ATTEMPT_MS);
-    expect(recovery.action).toBe("reconcile_email");
-    expect(() => confirmAlert(state, "mailer", email.token, "bad", now)).toThrow();
-    confirmAlert(state, "other", recovery.token, "https://mail.google.com/mail/u/0/#inbox/abcdefghijklmn", now);
-    expect(claimAlert(state, "mailer", now).action).toBe("quiet");
-  });
-  it("cancels an unsent incident when the hosted final is recovered", () => {
-    const state = newCycle("2026-12-01");
-    for (const owner of ["one", "two", "three"]) { claimAttempt(state, owner, now); failAttempt(state, owner, "hosted_readback", now); }
-    recordPublication(state, proof, now);
-    expect(claimAlert(state, "owner", now).action).toBe("quiet");
+    expect(claimAttempt(state, "fourth", now + 2 * ATTEMPT_MS)).toEqual({action:"work",attempt:4});
+    expect(state.attempts).toHaveLength(4);
+    expect(state.alert).toBeNull();
+    expect(state.repair.status).toBe("running");
+    const last = state.attempts.at(-1);
+    expect(matchesAttempt({startedAt:last.startedAt,attempt:3},last)).toBe(true);
+    expect(matchesAttempt({startedAt:time,attempt:3},last)).toBe(false);
+    failAttempt(state,"fourth","transport_outage",now + 2 * ATTEMPT_MS);
+    expect(state.repair.status).toBe("pending");
+    claimAttempt(state,"fifth",now + 3 * ATTEMPT_MS);
+    recordPublication(state, proof, now + 3 * ATTEMPT_MS);
+    expect(state.repair.status).toBe("verified");
     expect(claimAttempt(state, "owner", now).action).toBe("published");
   });
-  it("runs the real CLI across four isolated workers, replays a failed watchdog receipt, and opens one mail incident", () => {
+  it("retries only the approved class of rejected inbox saves under a different owner", () => {
+    for (const [stage,operation,action] of [["research","local_inbox","work"],["publication","local_inbox","approval_required"],
+        ["research",undefined,"approval_required"],["research","credentials","approval_required"]]) {
+      const state = newCycle("2026-12-01");
+      claimAttempt(state,"one",now);
+      state.attempts[0].stage = stage;
+      failAttempt(state,"one","approval_denied",now,operation);
+      expect(claimAttempt(state,"one",now).action).not.toBe("work");
+      expect(claimAttempt(state,"two",now+ATTEMPT_MS).action).toBe(action);
+      expect(state.attempts[0].failure).toBe("approval_denied");
+    }
+  });
+  it("replaces only expired days with a durable exact successor and preserves attempt history",()=>{
+    const prior = {day:"2026-12-01",dailyDealDate:"2026-12-01",localOnly:true,runId:"old"};
+    const draft = {runId:"old",createdAt:time,phase:"scan",profitHunt:{}};
+    const expiry = now + 6*3600000;
+    expect(expiredAcquisition(prior,draft,expiry-1)).toBe(false);
+    expect(expiredAcquisition(prior,draft,expiry)).toBe(true);
+    expect(expiredAcquisition({...prior,publishedAt:time},draft,expiry)).toBe(false);
+    const state = {...newCycle(prior.day),renewing:"old",manifest:{runId:"old"},blocks:[{id:1}]};
+    claimAttempt(state,"one",now);
+    const next = {...prior,runId:"new"};
+    const replacement = {...draft,runId:"new",researchBacklog:{supersededRunIds:["old"]}};
+    expect(()=>adoptSuccessor(state,prior,next,replacement)).toThrow();
+    prior.supersededByRunId = next.runId;
+    expect(()=>adoptSuccessor({...state,proof},prior,next,replacement)).toThrow();
+    adoptSuccessor(state,prior,next,replacement);
+    expect(state.retired[0]).toMatchObject({blocks:[{id:1}],manifest:{runId:"old"}});
+    expect(state.attempts).toHaveLength(1);
+    expect(state.blocks).toBeUndefined();
+    expect(state.runId).toBe("new");
+  });
+  it("runs the CLI across independent retries, replays watchdog receipts and retires all mail actions", {timeout:20000}, () => {
     const cwd = mkdtempSync(join(tmpdir(), "vinyl-down-")), dir = join(cwd, "scripts");
     const run = (owner, ...args) => {
       const result = spawnSync(process.execPath, [resolve("scripts/runDailyRetailSupervisor.mjs"), ...args], {
-        cwd, env: { ...process.env, CODEX_THREAD_ID: owner, RETAIL_WATCHDOG_ROOT: cwd }, windowsHide: true, encoding: "utf8" });
+        cwd, env: { ...process.env, CODEX_THREAD_ID: owner, RETAIL_WATCHDOG_ROOT: cwd, ARBITRAGE_UPLOAD_TOKEN: "", ARBITRAGE_UPLOAD_URL: "" }, windowsHide: true, encoding: "utf8" });
       expect(result.status, result.stderr).toBe(0);
       return JSON.parse(result.stdout);
     };
@@ -109,17 +136,24 @@ describe("daily recovery and outage delivery", () => {
       writeFileSync(join(dir, "runRetailWorkflow.mjs"), "process.exit(1)");
       expect(run("one","run").attempt).toBe(1);
       expect(run("two","run").attempt).toBe(2);
-      expect(run("three","run")).toMatchObject({action:"check_alert",attempt:3,watchdog:{recorded:false}});
+      expect(run("three","run")).toMatchObject({action:"await_repair",attempt:3,watchdog:{recorded:false}});
       const event = JSON.parse(readFileSync(run("one","status").watchdog.path,"utf8"));
       expect(event).toMatchObject({state:"failed",verified:false});
       writeFileSync(join(dir,"automation-alerts.mjs"), 'console.log(JSON.stringify({recorded:true}))');
-      expect(run("four","run")).toMatchObject({action:"check_alert",watchdog:{recorded:true}});
-      expect(run("four","status").attempts).toHaveLength(3);
-      // Even damage to the failed scan itself must not break the mail outbox.
-      writeFileSync(join(cwd, "exports", "arbitrage-finds", "workflow-" + Date.now() + ".json"), "{");
-      expect(run("mailer","alert").action).toBe("send_email");
-      expect(run("mailer","alert").action).toBe("reconcile_email");
-      expect(run("auditor","repair").outstandingDays).toContain(run("mailer","status").day);
+      expect(run("auditor","watchdog").watchdog.recorded).toBe(true);
+      expect(run("four","repair")).toMatchObject({action:"await_repair",attempt:4,watchdog:{recorded:true}});
+      const saved = run("four","status");
+      expect(saved.attempts).toHaveLength(4);
+      expect(saved.alert).toBeNull();
+      const path = join(cwd,"exports","daily-retail-control",saved.day+".json");
+      for(const status of ["pending","sending","delivered"]){
+        const legacy = {...saved,hostedStatus:{recorded:true},alert:{status}};
+        writeFileSync(path,JSON.stringify(legacy));
+        expect(run("mailer","alert")).toEqual({action:"quiet"});
+        expect(run("mailer","confirm-email")).toEqual({action:"quiet"});
+        expect(run("mailer","alerts").days).toEqual([]);
+        expect(run("mailer","status")).toEqual(legacy);
+      }
     } finally { rmSync(cwd, { recursive: true, force: true }); }
   });
 });

@@ -58,9 +58,9 @@ describe("morning service and independent readback", () => {
       expect((await retailOperations(cwd,"GET",null,null,"health")).verified).toBe(false);
     } finally { vi.unstubAllEnvs(); rmSync(cwd, { recursive:true, force:true }); }
   });
-  it("does not treat missing worker, publisher or email receipts as delivered", () => {
+  it("keeps publication receipts separate from retired email incidents", () => {
     expect(missingReceipts({ proof })).toBe(true);
-    expect(missingReceipts({ alert:{status:"pending"}, watchdog:{recorded:true}, hostedStatus:{recorded:true} })).toBe(true);
+    expect(missingReceipts({ alert:{status:"pending"}, watchdog:{recorded:true}, hostedStatus:{recorded:true} })).toBe(false);
     expect(missingReceipts({ alert:{status:"delivered"}, watchdog:{recorded:true}, hostedStatus:{recorded:true} })).toBe(false);
   });
   it("includes all thirty expected days, admits only unassisted matched readbacks", () => {

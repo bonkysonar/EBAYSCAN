@@ -59,7 +59,12 @@ export function recoveryPlan(plan, state) {
     if (!row?.searches?.length) return [task];
     const repair = state.searchRepairs?.findLast(entry => entry.id === task.id &&
       entry.binding === row.searches[1].searchFor);
-    const index = Math.max(row.nextSearchIndex ?? 0, repair?.nextIndex ?? 0);
+    // Older journals contain verified filter blocks but no search cursor.
+    // Resume at the first alternate only for that same task and run.
+    const priorFilter = history.some(block => block.id === task.id &&
+      block.reason === "filters_unverified" && block.policy === policy &&
+      block.attempt < attempt.number && /^[a-f0-9]{64}$/.test(block.evidence));
+    const index = Math.max(row.nextSearchIndex ?? 0, repair?.nextIndex ?? (priorFilter ? 1 : 0));
     if (task.optional && index >= row.searches.length) return [];
     const search = row.searches[Math.min(index, row.searches.length - 1)];
     return [{ ...task, search }];
@@ -146,7 +151,8 @@ export function dailyMetrics(final, manifest) {
 }
 
 export function missingReceipts(state) {
-  return Boolean((state.proof || state.alert) && (!state.watchdog?.recorded || !state.hostedStatus?.recorded ||
-    (state.proof && (!state.localPublication?.recorded || state.recheckPending)) ||
-    ["pending", "sending"].includes(state.alert?.status)));
+  const failed = state.repair?.status === "pending" || state.alert;
+  return Boolean((state.proof || failed) && (!state.watchdog?.recorded ||
+    (!state.hostedStatus?.recorded && state.attempts?.at(-1)?.failure !== "approval_denied") ||
+    (state.proof && (!state.localPublication?.recorded || state.recheckPending))));
 }

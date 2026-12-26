@@ -15,7 +15,11 @@ export function soldSearchProfile(find, variants) {
   const base = variants[0].query;
   const parts = String(find.title ?? "").split(/:\s+|\s+[-–—|]\s+/);
   if (parts.length > 1 && key(parts[0]) === key(artist)) parts.shift();
-  const core = normalizeResearchTitle(parts[0]);
+  // Some stores append pressing colors without punctuation. Make the
+  // shorter query a discovery aid only. Matching retains the full offer.
+  const core = normalizeResearchTitle(parts[0].replace(
+    /\s+(?:pink|blue|red|green|silver|purple|gold|black|white|clear)\s+(?:galaxy|splatter|marble|swirl)\s*$/i, ""));
+
   if (!key(core) || key(core) === key(artist)) return null;
   const choices = [{ kind: "base", query: base }];
   const seen = new Set([key(base)]);
