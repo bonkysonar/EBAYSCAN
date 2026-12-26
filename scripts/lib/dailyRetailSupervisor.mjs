@@ -26,8 +26,32 @@ export function claimAttempt(state, owner, now) {
     deadline: stamp(now + ATTEMPT_MS), stage: "discovery", priorFailure: last?.failure ?? null };
   state.attempts.push(attempt);
   if (last) state.repair = { since: state.repair?.since ?? last.endedAt, status: "running",
-    attempt: attempt.number, priorFailure: last.failure };
+    attempt: attempt.number, priorFailure: last.failure, plan: repairPlan(state) };
   return { action: "work", attempt: attempt.number };
+}
+
+// Derive the next action from the journal, including records written by
+// older installed workers. Never put raw errors or marketplace data here.
+export function repairPlan(state) {
+  const closed = state.attempts.filter(a => a.endedAt);
+  const last = closed.at(-1);
+  if (!last?.failure || state.proof) return null;
+  let repeats = 0;
+  for (const a of closed.reverse()) {
+    if (a.stage !== last.stage || a.failure !== last.failure || a.operation !== last.operation) break;
+    repeats++;
+  }
+  const reason = last.failure;
+  const next = reason === "approval_denied" ? last.stage === "research" && last.operation === "local_inbox"
+    ? "retry_owned_inbox" : "respect_denial"
+    : ["publication_authorization","seller_authentication"].includes(reason) ? "verify_access"
+    : ["research_ownership","writer_busy"].includes(reason) ? "verify_owner"
+    : ["provider_rate_limit","transport_outage","provider_unavailable"].includes(reason) ? "probe_after_backoff"
+    : last.stage === "publication" ? "reconcile_readback"
+    : ["capture_incomplete","edition_unresolved"].includes(reason) ? "repair_saved_search"
+    : reason === "browser_disconnected" ? "reconnect_bound_browser"
+    : "inspect_checkpoint";
+  return { stage: last.stage, reason, next, repeats, diagnoseBeforeRetry: repeats >= 2 };
 }
 
 export function failAttempt(state, owner, failure, now, operation) {
@@ -38,7 +62,7 @@ export function failAttempt(state, owner, failure, now, operation) {
   if (failure === "approval_denied" && attempt.stage === "research" && operation === "local_inbox")
     attempt.operation = operation;
   state.repair = { since: state.repair?.since ?? attempt.endedAt, status: "pending",
-    attempt: attempt.number, failure, stage: attempt.stage, updatedAt: attempt.endedAt };
+    attempt: attempt.number, failure, stage: attempt.stage, updatedAt: attempt.endedAt, plan: repairPlan(state) };
 }
 
 export function recordPublication(state, proof, now) {

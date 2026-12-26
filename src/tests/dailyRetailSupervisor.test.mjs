@@ -91,6 +91,19 @@ describe("continuous daily repair", () => {
     expect(state.repair.status).toBe("verified");
     expect(claimAttempt(state, "owner", now).action).toBe("published");
   });
+  it("keeps a private diagnostic directive through repeated failures and resets it when the cause changes",()=>{
+    const state=newCycle("2026-12-01");
+    for (const owner of ["one","two"]) {
+      claimAttempt(state,owner,now);
+      failAttempt(state,owner,"transport_outage",now);
+    }
+    expect(state.repair.plan).toMatchObject({next:"probe_after_backoff",repeats:2,diagnoseBeforeRetry:true});
+    claimAttempt(state,"three",now);
+    expect(state.repair.plan.diagnoseBeforeRetry).toBe(true);
+    state.attempts.at(-1).stage="publication";
+    failAttempt(state,"three","hosted_readback",now);
+    expect(state.repair.plan).toMatchObject({next:"reconcile_readback",repeats:1,diagnoseBeforeRetry:false});
+  });
   it("retries only the approved class of rejected inbox saves under a different owner", () => {
     for (const [stage,operation,action] of [["research","local_inbox","work"],["publication","local_inbox","approval_required"],
         ["research",undefined,"approval_required"],["research","credentials","approval_required"]]) {

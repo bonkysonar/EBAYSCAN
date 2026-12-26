@@ -1,13 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { once } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { assessSoldCapture, mergeSoldCaptures } from "./lib/soldCaptureQuality.mjs";
 import { assessBrowserRetailObservations } from "./lib/browserRetailObservations.mjs";
 import { readRetailObservationCatalog } from "./lib/retailObservationCatalog.mjs";
 import { atomicJson, beginResearchWrite, readResearchSession } from "./lib/retailResearchSession.mjs";
-
-import { once } from "node:events";
 import { pacificDate } from "./lib/dailyRetailSupervisor.mjs";
 import { recoveryPlan } from "./lib/dailyRecovery.mjs";
 

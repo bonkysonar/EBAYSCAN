@@ -172,15 +172,6 @@ async function run() {
       save();
     }
   }
-  // Classify a pre-upgrade rejection only after an exact owner/run match.
-  // New journals capture the operation when the worker records the failure.
-  if (args.localInboxOwner) {
-    const last = state.attempts.at(-1);
-    if (action !== "repair" || args.scheduled || state.proof || last?.owner !== args.localInboxOwner ||
-        last.failure !== "approval_denied" || !last.endedAt || last.operation || last.stage !== "research" ||
-        !state.runId || contextForDay()?.runId !== state.runId) throw Error("Wrong local inbox incident");
-    Object.assign(last, { operation: "local_inbox", classifiedBy: owner, classifiedAt: new Date().toISOString() });
-  }
   const claim = claimAttempt(state, owner, Date.now());
   save();
   if (claim.action !== "work") return claim;
@@ -550,6 +541,9 @@ try {
     outcome.watchdog = syncWatchdog();
     if (day === pacificDate(Date.now()) || state.proof || state.alert || state.repair?.status === "pending") outcome.hostedStatus = await syncHostedStatus();
   }
+  if (state.repair?.plan && !state.proof &&
+      ["run","fail","repair","block"].includes(action) && outcome.action !== "busy")
+    outcome.repairPlan = state.repair.plan;
   if (action === "repair") {
     outcome.repairWorkerRecorded = recordRepairCheck(outcome);
     outcome.outstandingDays = outstandingDays();
