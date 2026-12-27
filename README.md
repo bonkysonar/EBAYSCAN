@@ -6,6 +6,16 @@ Retail sold research resumes across scans: the planner reuses fresh captures, gr
 
 The standalone sale-radar mode selects up to 12 distinct album queries from current offers, reserving one third of research slots for fresh deal-feed events when available. It preserves the full discovery pool privately and reports deferred offers separately. `--full` always starts fresh; a draft older than 24 hours cannot hold new discovery behind unfinished research. Every selected offer still needs completed research and unchanged purchase-evidence checks before verified publication. See [RESEARCH_RELIABILITY.md](RESEARCH_RELIABILITY.md) for recovery behavior and [RESEARCH_BROWSER_RECOVERY.md](RESEARCH_BROWSER_RECOVERY.md) for ownership, browser identity and edition-review safeguards. Add `--localOnly` to startup and finish to validate without uploading or posting operational status.
 
+## Deal pages
+
+- Top deals opens at `#/top-deals`. Verified buys use the published eBay evidence checks. Below them, fresh hunt matches and discovery leads remain unverified. The initial list mixes sources and prioritizes titles you have not seen. Skip hides the offer in this browser. A lower album price, a changed sale or new verified evidence can reappear.
+- Retail arbitrage opens at `#/retail-arbitrage`. Search across the hunt list, deep discounts and watch titles. Open a row to model stock, the retailer’s limit, sales tax and total inbound shipping. Save stock records the current on-hand count in this browser. Other inputs are temporary. Counts default to zero and do not sync with marketplace inventory.
+- Site-wide sales opens at `#/site-wide-sales`. Retailer advertisements and unconfirmed leads are labeled separately. Past buys at that store are prompts to check current availability and eligibility. The full research and campaign tools remain available at the bottom of their respective pages.
+
+The [local worker](scripts/hunt/README.md) maintains the private hunt file outside the project. The Vite development server reads it on loopback only. In a hosted build, choose **Link hunt** and select `%LOCALAPPDATA%\RecordScanner\hunt\hunt.json`. A browser with file access can remember that file and refresh it while the page is visible. A browser without that capability imports a snapshot that must be replaced to refresh. The file stays in the browser. Use **Sources** to inspect times, reconnect, or remove a saved file link. Browser storage also holds skipped offers, views and stock counts separately. The public feeds can run without a hunt file.
+
+For a local preview with no publication in this checkout, set `$env:RECORD_SCANNER_READ_PUBLIC_RESEARCH = '1'` before starting Vite to read the public latest report when the local result is empty. No uploads or production keys are required. Run `npm test`, `npm run build` and `node --test scripts/hunt/check.mjs` for the app and worker checks.
+
 ## Local Setup
 
 ```powershell

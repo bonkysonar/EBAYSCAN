@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Vinyl hunt · Buying limits</title>
+<style>
+:root{--ink:#182f2c;--muted:#516761;--green:#006349;--line:#d7dfd9;--warm:#843c14;background:#f5f6f0;color:var(--ink);font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}body{max-width:1160px;margin:auto;padding:28px 26px 70px}
+header,.row,.filters,nav,footer,.calc,.result,.stats{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer,.row,.result{justify-content:space-between}header{color:var(--muted);font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase}.brand{display:flex;gap:10px;align-items:center}.disc{width:31px;height:31px;border-radius:50%;background:radial-gradient(circle,#fff 6%,#ec945d 7% 25%,#152c29 26% 44%,#637b73 45% 47%,#152c29 48% 57%,#637b73 58% 60%,#152c29 61%)}
+h1{font:500 clamp(38px,5vw,58px)/1 Georgia,serif;letter-spacing:-2px;margin:25px 0 6px}p{margin:5px 0 10px;color:var(--muted)}
+a,summary{color:var(--green)}button,input,select{font:inherit;color:var(--ink);border:1px solid #bccbc1;border-radius:9px;background:white;padding:10px 13px;min-height:42px}
+nav{margin:22px 0 16px;gap:6px}nav button{font-weight:600;font-size:14px}button,summary,select{cursor:pointer}button:hover,summary:hover{background:#eff8f1}button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
+.filters input{flex:1;min-width:175px}#stats{margin:12px 0}.muted,footer,small{font-size:13px;color:var(--muted);font-weight:400}#list{background:white;border-radius:14px;overflow:hidden;border:1px solid var(--line)}
+.head,.album>summary{display:grid;grid-template-columns:minmax(240px,2.7fr) 1fr 1fr .95fr .86fr .78fr 14px;gap:14px;padding:13px 18px;align-items:center;text-align:right}
+.head{font-size:12px;font-weight:650;padding-block:8px;color:var(--muted)}.head span:first-child,.name{text-align:left}.album>summary{color:var(--ink);list-style:none}.album>summary::-webkit-details-marker{display:none}
+.album+.album,.lead+.lead{border-top:1px solid var(--line)}.name b,.name small{display:block}.name b{font-weight:650;overflow-wrap:anywhere}.name small{margin-top:3px}.num{font-size:16px}.money{font-weight:750;color:var(--green)}.qty{font-weight:700}.qty b{display:inline-block;min-width:40px;text-align:center;padding:4px;background:#e2f1e7;color:var(--green);border-radius:7px}.metric:before{display:none}
+.plus{font-size:20px}.album[open] .plus{transform:rotate(45deg)}.album[open] summary{background:#eaf3ec}.detail{padding:18px 20px 23px;background:#fbfdf9}.calc{margin-top:15px;align-items:flex-end;gap:10px}.calc label{font-size:12px;font-weight:650;color:var(--muted);flex:1;min-width:105px}.calc input{display:block;width:100%;margin-top:4px;font-size:16px;padding:9px}.result{margin:12px 0;color:var(--green);font-weight:650;background:#ebf5eb;padding:12px;border-radius:7px}.warn{color:var(--warm)}.result.warn{background:#fff0df}.detail p,.lead p{font-size:14px}.lead{padding:17px 20px}.lead a{font-size:16px;font-weight:650;text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere}.lead small{display:block;margin-top:6px}
+footer{margin:20px 0 0;align-items:flex-start}footer details{max-width:100%}footer summary{font-weight:600;padding:5px}footer p{max-width:85ch}#more{display:block;margin:14px auto}#more[hidden],[hidden]{display:none!important}.empty{padding:22px}#note{font-size:14px;max-width:78ch}
+@media(max-width:840px){body{padding:17px 13px 44px}header{font-size:10px}.head{display:none}.album>summary{grid-template-columns:repeat(5,minmax(0,1fr));gap:10px 4px;padding:13px;font-size:14px}.name{grid-column:1/5;font-size:15px}.plus{grid-row:1;grid-column:5}.metric{text-align:left;font-size:14px}.metric:before{display:block;content:attr(data-short);font-size:10px;font-weight:500;color:var(--muted);margin-bottom:4px}.qty b{padding:0}.filters>*{width:100%;font-size:16px}nav button{font-size:13px;padding:8px 10px}.detail{padding:13px}nav{margin:15px 0}.lead{padding:13px}}
+</style></head><body>
+<header><div class="brand"><i class="disc"></i>Record Scanner &nbsp; / &nbsp; Private</div><span id="timestamp"></span></header>
+<h1>Vinyl hunt</h1>
+<p id="note">Maximums include tax and inbound shipping. Batch sizes assume zero stock. Open a title to adjust the order.</p>
+<nav id="tabs" aria-label="View"></nav>
+<div id="matches"></div>
+<div class="filters"><input type="search" id="q" placeholder="Search this view by artist, album or store" aria-label="Search">
+<select id="sort" aria-label="Sort hunt list"><option value="speed">Most sold in 30 days</option><option value="ten">Fastest to ten</option><option value="cap">Highest price limit</option><option value="qty">Largest batch</option></select></div>
+<div class="row muted" id="stats" role="status"></div><div class="head" id="head"><span>Artist / title</span><span>Sold in 30d</span><span>1st → 10th</span><span>Max all-in</span><span>Shelf¹</span><span>Copies</span><span></span></div>
+<main id="list"></main><button id="more">Show more</button>
+<footer>
+<details><summary>How to use these numbers</summary>
+<p>¹ Shelf assumes 9.5% sales tax and free inbound shipping. Enter your tax, postage, inventory and the retailer’s limit in a row. Use the lower of the listed batch and the amount current supply supports.</p>
+<p>These are conditional research targets from your own sales. Before ordering, confirm the pressing, condition, stock and checkout total. Require a matching new eBay listing with 20 annual sales, a $6 gap below the lowest qualifying average, current competition and fresh 30/90-day demand. Check at least 4 sales in 30 days, 12 in 90 and a sale in 14 days. Use fresh evidence within six hours. A lead alone authorizes no purchase.</p>
+<p>Maximums use the lower quartile of historical per-copy proceeds after fees, promotions, outbound postage, $1 packing and a 3% returns reserve. Fees use the higher of attributable actual fees and the scanner’s estimate. Outbound postage assumes $4.39 or $6 for known double LPs. The limit leaves $7 net, 30% return on landed cost and $6 below the lower quartile item price, rounded down to $0.25.</p>
+<p>Speed starts with the first recorded sale for the mapped listing titles. All sales with any refund are excluded. The history includes earlier stock and repeat sales without receipts. Recent windows here describe your historical batches, not the present market.</p>
+<p>Five sales within 45 days support five. Ten within 30 days, or ten in 45 with 15 in 90, support ten. For 20 or 50, the same volume must have sold in 30 days with strong purchase coverage and low refunds. Prior inventory, missing receipts, older evidence and elevated refunds reduce the batch. Watch rows carry zero. The main list starts at $7 all-in for practicality. Smaller limits are under Deep discounts.</p></details>
+<details><summary>Discovery checks</summary><div id="checks"></div><p>Unchanged product leads age out in six hours. Sale pages last up to 24 hours with recent observations. A price cut can bring a lead back. Google results and publisher prices need verification.</p></details>
+<span id="through"></span></footer>
+<script id="data" type="application/json">__HUNT_DATA__</script>
+<script>
+const $=id=>document.getElementById(id), data=JSON.parse($('data').textContent), money=v=>v==null?'—':'$'+v.toFixed(2)
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const normalize=s=>s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g,'')
+const dt=s=>s?new Date(s).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles'}):'No check'
+const floor=v=>Math.floor(Math.max(v,0)*100+1e-7)/100
+const target=id=>data.records.find(x=>x.id===id)
+const windows=['Hunt list','New leads','Site-wide sales','Deep discounts','Watch only']
+let mode=0,limit=16,selected=[]
+function fresh(x){return Date.now()-Date.parse(x.first)<(x.sitewide?24:6)*3600000&&Date.now()-Date.parse(x.checked)<21600000}
+function pick(i){mode=i;limit=16;$('q').value='';draw()}
+function metric(label,v,cls=''){return '<span class="metric '+cls+'" data-short="'+label+'">'+v+'</span>'}
+function title(x,i){
+ const note=[x.shop,x.reason].filter(Boolean).join(' · ')
+ return '<details class="album" data-i="'+i+'"><summary><span class="name"><b>'+esc(x.name)+'</b><small>'+esc(note)+'</small></span>'+
+ metric('In 30d',x.d30,'num')+metric('To 10',x.tenth==null?'—':x.tenth+'d')+
+ metric('All-in',x.cap?money(x.cap):'—','money')+metric('Shelf¹',x.cap?money(floor(x.cap/1.095)):'—')+
+ metric('Copies','<b>'+x.size+'</b>','qty')+'<span class="plus">+</span></summary><div class="detail"></div></details>'
+}
+function quote(x,c){
+ const n=Math.min(Math.max(0,x.size-c.hand),c.max)
+ if(!n||!x.cap)return ['Hold · 0 copies',true]
+ const shelf=floor((x.cap-c.ship/n)/(1+c.tax/100))
+ if(!shelf)return ['Hold · Shipping uses the entire budget',true]
+ const cost=c.price===null?null:Math.ceil((c.price*n*(1+c.tax/100)+c.ship)*100-1e-7)/100
+ const over=cost!==null&&cost>Math.round(n*x.cap*100)/100
+ return [(over?'Pass · Above limit':n+' copies max')+' · '+money(shelf)+' shelf max · '+money(n*x.cap)+' checkout limit'+(cost===null?'':' · '+money(cost)+' estimated cart'),over]
+}
+function details(el,x){
+ const area=el.querySelector('.detail')
+ area.innerHTML='<b>'+x.d30+' in 30 days &nbsp; · &nbsp; '+x.d45+' in 45 &nbsp; · &nbsp; '+x.d90+' in 90</b>'+
+ '<p>'+x.count+' unrefunded copies from '+x.first+' to '+x.last+'. '+x.refundUnits+' excluded. '+(x.landed?'Previous landed cost '+money(x.landed)+'. ':'')+
+ 'Lower quartile item price '+money(x.item)+'. Proceeds before purchase '+money(x.net)+'.</p>'+
+ '<small>'+esc(x.variants.join(' • '))+'</small>'+
+ '<div class="calc">'+[['hand','In stock / ordered',0],['max','Store limit',x.size],['ship','Total shipping $',0],['tax','Sales tax %',9.5],['price','Shelf each $','']].map(([k,t,v])=>'<label>'+t+'<input type="number" min="0" step="'+(['hand','max'].includes(k)?1:0.01)+'" name="'+k+'" value="'+v+'"></label>').join('')+'</div><div class="result" role="status"></div><small>Planning only. Confirm edition, current demand, competition and checkout before buying.</small>'
+ const update=()=>{
+  const c={},fields=[...area.querySelectorAll('input')],box=area.querySelector('.result')
+  for(const f of fields)c[f.name]=f.value===''?null:f.valueAsNumber
+  const bad=fields.some(f=>f.value===''&&f.name!=='price'||!f.validity.valid||f.valueAsNumber>100000)||c.tax>100
+  const [text,flag]=bad?['Check the amounts and enter whole copies',true]:quote(x,c)
+  box.textContent=text;box.className='result'+(flag?' warn':'')
+ }
+ area.oninput=update;update()
+}
+function groupLeads(leads) {
+ const groups=new Map()
+ for(const row of leads){
+  const id=row.target||row.url
+  if(!groups.has(id))groups.set(id,{...row,offers:[]})
+  const entry=groups.get(id)
+  entry.offers.push(row)
+  entry.offers.sort((a,b)=>(a.price??Infinity)-(b.price??Infinity))
+ }
+ return [...groups.values()]
+}
+function lead(l){
+ const x=target(l.target)
+ if(x&&l.offers?.length){
+  const available=l.offers.some(o=>o.price>0&&o.price<=x.cap&&x.size)
+  const stores=l.offers.map(o=>{
+   const host=new URL(o.url).hostname.replace(/^www\./,'')
+   return '<a target="_blank" rel="noopener noreferrer" href="'+esc(o.url)+'">'+esc(host)+(o.price?' · '+money(o.price):o.checkedRetail?' · Unconfirmed':' · Check price')+'</a>'
+  }).join(' &nbsp; ')
+  return '<article class="lead"><div class="row"><b>'+esc(x.name)+'</b><b>'+(x.size?money(x.cap)+' all-in · Up to '+x.size:'Watch only')+'</b></div><p>'+stores+'</p><small>'+(available?'Price worth checking · ':'')+'Confirm the exact pressing, stock and delivered price · '+dt(l.first)+'</small></article>'
+ }
+ const signal=x?.size?' · '+esc(x.name)+' · '+money(x.cap)+' max all-in'+(l.price>x.cap?' · Above limit':' · Check edition'):''
+ return '<article class="lead"><div class="row"><a target="_blank" rel="noopener noreferrer" href="'+esc(l.url)+'">'+esc(l.title)+'</a><b>'+money(l.price)+'</b></div><small>'+esc(l.source)+' · First seen '+dt(l.first)+(l.improved?' · Price down':'')+signal+'</small></article>'
+}
+function showMatches(products,q){
+ const matches=products.filter(l=>target(l.target)?.size && l.offers.some(o=>o.price>0 && o.price<=target(l.target).cap))
+ $('matches').innerHTML=mode===0&&!q&&matches.length?'<details open><summary>'+matches.length+(matches.length===1?' matching title':' matching titles')+' to check</summary>'+matches.slice(0,4).map(lead).join('')+'</details>':''
+}
+function draw(){
+ const q=normalize($('q').value),k=$('sort').value
+ const leads=data.leads.filter(fresh)
+ const feed=mode===1||mode===2
+ const products=groupLeads(leads.filter(x=>!x.sitewide))
+ showMatches(products,q)
+ const rows=[data.records.filter(x=>x.size&&x.cap>=7),products,leads.filter(x=>x.sitewide),data.records.filter(x=>x.size&&x.cap<7),data.records.filter(x=>!x.size)]
+ $('tabs').innerHTML=windows.map((t,i)=>'<button aria-pressed="'+(i===mode)+'" onclick="pick('+i+')">'+t+' '+rows[i].length+'</button>').join('')
+ $('head').hidden=$('sort').hidden=feed
+ $('note').textContent=feed?'Publisher and Google leads need a retailer check. Prices can change before checkout.':'Maximums include tax and inbound shipping. Batch sizes assume zero stock. Open a title to adjust the order.'
+ selected=rows[mode].filter(x=>!q||normalize([x.name,x.shop,x.title,x.source,x.url,target(x.target)?.name,...(x.offers??[]).map(o=>o.title+' '+o.url)].join(' ')).includes(q))
+ if(feed)selected.sort((a,b)=>Number(!!target(b.target)?.size)-Number(!!target(a.target)?.size)||Date.parse(b.first)-Date.parse(a.first))
+ else selected.sort((a,b)=>(k==='cap'?b.cap-a.cap:k==='qty'?b.size-a.size:k==='ten'?(a.tenth??999)-(b.tenth??999):b.d30-a.d30)||b.size-a.size||b.cap-a.cap)
+ $('stats').textContent=selected.length+(feed?' unverified leads':' historical targets')+(Date.now()-Date.parse(data.at)>3600000?' · Snapshot over an hour old. Reopen for the latest refresh.':'')
+ $('list').innerHTML=selected.slice(0,limit).map(feed?lead:title).join('')||'<p class="empty">No current results in this view.</p>'
+ for(const el of document.querySelectorAll('.album'))el.ontoggle=()=>{if(el.open&&!el.querySelector('.detail').innerHTML)details(el,selected[Number(el.dataset.i)])}
+ $('more').hidden=selected.length<=limit
+}
+$('timestamp').textContent='Updated '+dt(data.at)+' PT'
+$('through').textContent='Sales through '+data.through
+$('checks').innerHTML=data.checks.map(x=>'<p><b>'+esc(x.name)+'</b> · '+dt(x.at)+' · '+esc(x.info)+'</p>').join('')
+$('sort').onchange=draw;$('more').onclick=()=>{limit+=30;draw()}
+$('q').oninput=()=>{limit=16;draw()}
+draw()
+setInterval(()=>{if(mode===1||mode===2)draw();else if(mode===0)showMatches(groupLeads(data.leads.filter(x=>!x.sitewide&&fresh(x))),$('q').value)},60000)
+</script></body></html>

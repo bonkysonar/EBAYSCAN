@@ -1,4 +1,5 @@
 import { retailOperations } from "./src/server/retailOperationsApi";
+import { localHunt } from "./src/server/localHunt";
 import { readRetailRadarRequest } from "./src/server/retailDealRadarApi";
 import { type IncomingMessage, type ServerResponse } from "node:http";
 import react from "@vitejs/plugin-react";
@@ -25,11 +26,20 @@ import {
 } from "./src/server/vinylLotFeedbackApi";
 import type { SearchInput } from "./src/lib/ebay/types";
 
+async function previewPublication(path: "latest" | "operations?action=health") {
+  const report = await fetch("https://ebayscan.vercel.app/api/arbitrage/" + path, {
+    signal: AbortSignal.timeout(12000), redirect: "error",
+  });
+  if (!report.ok) throw new Error("Published research unavailable");
+  return report.json();
+}
+
 function ebayLocalApiPlugin(): Plugin {
   return {
     name: "record-scanner-ebay-local-api",
     configureServer(server) {
       Object.assign(process.env, readLocalEnv(process.cwd()));
+      server.middlewares.use("/api/arbitrage/hunt", localHunt);
       server.middlewares.use("/api/arbitrage/deal-radar", async (req, res) => {
         res.setHeader("Cache-Control", "private, no-store");
         if (req.method !== "GET") { sendJson(res, 405, { error: "Method not allowed" }); return; }
@@ -42,6 +52,10 @@ function ebayLocalApiPlugin(): Plugin {
             new URL(req.url ?? "/", "http://localhost").searchParams.get(
               "action",
             ) ?? "status";
+          if (req.method === "GET" && action === "health" && process.env.RECORD_SCANNER_READ_PUBLIC_RESEARCH === "1") {
+            sendJson(res, 200, await previewPublication("operations?action=health"));
+            return;
+          }
           const body =
             req.method === "POST"
               ? JSON.parse(await readBody(req, 16384))
@@ -240,7 +254,13 @@ function ebayLocalApiPlugin(): Plugin {
         }
 
         try {
-          sendJson(res, 200, await readLatestArbitrageFinds(process.cwd()));
+          const local = await readLatestArbitrageFinds(process.cwd());
+          if (local.status === "empty" && process.env.RECORD_SCANNER_READ_PUBLIC_RESEARCH === "1") {
+            // Optional read-only preview in a worktree with no publication or Blob keys.
+            sendJson(res, 200, await previewPublication("latest"));
+            return;
+          }
+          sendJson(res, 200, local);
         } catch (error) {
           sendJson(res, 500, {
             error:

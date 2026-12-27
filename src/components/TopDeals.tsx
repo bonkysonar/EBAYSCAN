@@ -1,4 +1,3 @@
-import { DailyScannerHealth } from "./DailyScannerHealth";
 import { useMemo, useState } from "react";
 import { normalizeAlbumPriceBenchmark } from "../../scripts/lib/albumPriceBenchmark.mjs";
 import type { RetailCampaignRadarPayload, RetailDealRadarPayload, RetailMarkdownPayload } from "../lib/arbitrage/dealRadar";
@@ -19,7 +18,7 @@ function readLatest(value: unknown) {
   return data.payload;
 }
 
-export function TopDealsPage() {
+export function useDealResearch() {
   const latest = useRefreshingFeed("/api/arbitrage/latest", readLatest);
   const [settings] = useState(loadArbitrageSettings);
   const [feedback] = useState(loadReviewFeedback);
@@ -30,15 +29,7 @@ export function TopDealsPage() {
     }, settings, latest.now));
   }, [latest.payload, latest.now, settings]);
   const sales = useMemo(() => normalizeSalePayload(latest.payload ?? {}).campaigns, [latest.payload]);
-  return <>
-    <DailyScannerHealth />
-    <div className="top-deals-grid">
-      <AlbumPicks finds={finds} settings={settings} feedback={feedback} overview />
-      <SalePicks campaigns={sales} feedback={feedback} overview />
-    </div>
-    <p className="picks-publication" role="status">{latest.error ? "The published research is unavailable." :
-      latest.payload ? "Latest research · " + timestamp(latest.payload.publishedAt ?? latest.payload.createdAt) : ""}</p>
-  </>;
+  return { latest, settings, feedback, finds, sales };
 }
 
 export function AlbumPicks({ finds, settings, feedback, overview }: {
