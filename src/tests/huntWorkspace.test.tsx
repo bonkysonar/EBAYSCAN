@@ -60,11 +60,11 @@ async function go(hash: string) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
-async function start() {
+async function start(withLocalFile = true) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (uri: string) =>
-      uri.endsWith("/hunt") ? Response.json(snapshot) : new Response("offline", { status: 503 }),
+      withLocalFile && uri.endsWith("/hunt") ? Response.json(snapshot) : new Response("offline", { status: 503 }),
     ),
   );
   window.location.hash = "#/top-deals";
@@ -82,6 +82,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("directs the hosted file picker to the user copy outside AppData", async () => {
+  await start(false);
+  await go("#/retail-arbitrage");
+  expect(document.querySelector(".hd-sources code")?.textContent).toBe("%USERPROFILE%\\RecordScanner\\hunt.json");
+  expect(document.body.textContent).not.toContain("%LOCALAPPDATA%");
+});
 it("keeps the private hunt usable when research and retailer feeds fail, and saves skips separately", async () => {
   await start();
   const link = () => document.querySelector('a[href="' + url + '"]');

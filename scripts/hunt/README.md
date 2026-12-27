@@ -1,5 +1,7 @@
 # Private vinyl hunt
 
+In the hosted app, open **Retail arbitrage → Link hunt.json**. Paste `%USERPROFILE%\RecordScanner\hunt.json` into the Windows **File name** field and choose **Open**. Chrome blocks files in AppData. The installer creates this copy and the existing worker updates it after each successful render, feed refresh, browser capture and price check. Only the finished hunt snapshot goes in this folder. The ledger, configuration and worker stay in their original locations.
+
 Open the installed Hunt.html in the local RecordScanner hunt folder. Reload it for a new snapshot. It is a private buying worksheet with a separate list of recent leads. No orders, public uploads, changes to the Scanner page or changes to the daily supervisor.
 
 ## Running and testing

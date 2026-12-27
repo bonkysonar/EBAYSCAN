@@ -2,6 +2,7 @@ import {existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, unlinkSy
 import {join,dirname} from "node:path";
 import {fileURLToPath} from "node:url";
 import {makeTargets} from "./targets.mjs";
+import {updateBrowserFile} from "./browserFile.mjs";
 import {active,browserRows,feeds,mergeGoogle,observation,reconcile,reddit,searchPlan,quoteLeads} from "./discovery.mjs";
 
 const base=join(process.env.LOCALAPPDATA,"RecordScanner");
@@ -52,6 +53,16 @@ function publish(state,doc,{records,through}) {
   write(stateFile,state);
   write(join(out,"hunt.json"),data);
   write(join(out,"Hunt.html"),html);
+  if(config.browserCopy===true) {
+    try {
+      updateBrowserFile(out,process.env.USERPROFILE);
+      summary.browserCopy="updated";
+    } catch(error) {
+      // Keep discovery and the original snapshot working if the copy is locked.
+      summary.browserCopy=error.code || "unavailable";
+      console.error("Browser copy unchanged. Check the RecordScanner folder under the user profile.");
+    }
+  }
   console.log(JSON.stringify(summary));
 }
 

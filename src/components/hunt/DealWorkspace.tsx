@@ -77,7 +77,12 @@ function Sources({ desk }: { desk: Desk }) {
                 : "Import a snapshot again to refresh."}{" "}
           Your history stays on this device.
         </p>
-        <code>%LOCALAPPDATA%\RecordScanner\hunt\hunt.json</code>
+        {hunt.mode !== "local" && (
+          <>
+            <p>In the Windows file picker, paste this path into File name and choose Open.</p>
+            <code>%USERPROFILE%\RecordScanner\hunt.json</code>
+          </>
+        )}
         <div className="hd-wrap">
           {hunt.mode !== "local" &&
             (hunt.canLink ? (
