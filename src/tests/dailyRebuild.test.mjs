@@ -29,6 +29,8 @@ describe("morning service and independent readback", () => {
     expect(dailyHealth({ ...status, status: "running" }, null, after).status).toBe("overdue");
     expect(dailyHealth({ ...status, status: "failed", attempt: 3 }, null, after).status).toBe("failed");
     expect(dailyHealth(status, report, after).verified).toBe(true);
+    expect(dailyHealth(status, {...report, latestUpdateResearchProgress:{...progress,limitedCoverage:1}}, after))
+      .toMatchObject({verified:true,status:"verified_partial",skipped:0});
     expect(dailyHealth(status, { ...report, createdAt: "2026-12-15T13:30:00Z" }, after).verified).toBe(false);
     expect(dailyHealth(status, { ...report, publication: { ...proof, inputHash: "0".repeat(64) } }, after).verified).toBe(false);
     expect(dailyHealth({ ...status, recheckPending: true }, report, after).verified).toBe(false);
@@ -56,9 +58,9 @@ describe("morning service and independent readback", () => {
       expect((await retailOperations(cwd,"GET",null,null,"health")).verified).toBe(false);
     } finally { vi.unstubAllEnvs(); rmSync(cwd, { recursive:true, force:true }); }
   });
-  it("does not treat missing worker, publisher or email receipts as delivered", () => {
+  it("keeps publication receipts separate from retired email incidents", () => {
     expect(missingReceipts({ proof })).toBe(true);
-    expect(missingReceipts({ alert:{status:"pending"}, watchdog:{recorded:true}, hostedStatus:{recorded:true} })).toBe(true);
+    expect(missingReceipts({ alert:{status:"pending"}, watchdog:{recorded:true}, hostedStatus:{recorded:true} })).toBe(false);
     expect(missingReceipts({ alert:{status:"delivered"}, watchdog:{recorded:true}, hostedStatus:{recorded:true} })).toBe(false);
   });
   it("includes all thirty expected days, admits only unassisted matched readbacks", () => {
@@ -73,6 +75,7 @@ describe("morning service and independent readback", () => {
       {independentReadback:null},{assisted:true},{progress:{...progress,completed:2}}])
       expect(score({...replacement,...change})).toMatchObject({backupsUsed:1,verifiedWithBackup:0,passed:0});
     expect(score({assisted:true}).passed).toBe(0);
+    expect(score({progress:{...progress,limitedCoverage:1}})).toMatchObject({passed:0,partial:1});
     expect(score({independentReadback:null}).passed).toBe(0);
     expect(trialDay("2027-01-14")).toBe(30);
     expect(trialDay("2027-01-15")).toBe(0);

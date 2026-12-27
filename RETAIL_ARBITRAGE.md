@@ -4,7 +4,7 @@ This guide describes the record-buying workflow used by the Retail Arbitrage and
 
 ## Scheduled daily scan
 
-The primary and repair workers use `scripts/runDailyRetailSupervisor.mjs run`. See [the daily operations guide](DAILY_RETAIL_OPERATIONS.md) for the three-attempt budget, hosted readback and outage delivery.
+The primary and repair workers use `scripts/runDailyRetailSupervisor.mjs run`. See [the daily operations guide](DAILY_RETAIL_OPERATIONS.md) for the continuous repair schedule, hosted readback and private incident records.
 
 ## Local discovery and research
 

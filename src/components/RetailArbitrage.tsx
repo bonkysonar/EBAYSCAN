@@ -1532,7 +1532,7 @@ function FindDetail({
           {currentResearchQueries.join(" | ") || "none"}
         </p>
         <p>
-          Sold evidence: {find.ebayResearchStatus ?? "pending"} · active
+          Sold evidence: {find.limitedSearchWindows?.length ? "Limited search coverage" : find.ebayResearchStatus ?? "pending"} · active
           evidence: {find.ebayActiveSearchStatus ?? "pending"}
         </p>
         {publishedResearchDiffers && publishedResearchQueries.length ? (
@@ -2061,6 +2061,7 @@ function displayRecordTitle(find: ArbitrageFind): string {
 }
 
 function evidenceStatusLabel(find: ArbitrageScoredFind): string {
+  if (find.limitedSearchWindows?.length) return "Limited search coverage · demand unknown";
   if (find.currencyConversionRequired) return "FX conversion needed";
   if (
     find.gates.soldEvidence &&
@@ -2088,6 +2089,7 @@ function velocityLabel(find: ArbitrageFind): string {
 }
 
 function albumDemandLabel(find: ArbitrageScoredFind, compact = false): string {
+  if (find.limitedSearchWindows?.length) return "Limited search coverage · exact demand unknown";
   const demand = researchDemand(find);
   if (demand.observed) {
     const copies = `${demand.units.toLocaleString()} ${demand.units === 1 ? "copy" : "copies"}`;

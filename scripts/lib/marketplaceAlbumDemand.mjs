@@ -1,6 +1,6 @@
 import { buildSoldResearchQueryVariants } from "../../src/lib/arbitrage/soldResearchLinks.mjs";
 import { ownSaleMatchesAlbum } from "./albumDemand.mjs";
-import { parseProductResearchRow } from "./productResearchCuration.mjs";
+import { parseProductResearchRow } from "./soldRow.mjs";
 
 const key=(value)=>String(value??"").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g,"");
 // Observed marketplace purchases are an album-demand prior only. This index
@@ -8,6 +8,7 @@ const key=(value)=>String(value??"").normalize("NFKD").toLowerCase().replace(/[^
 export function createMarketplaceAlbumDemandIndex(captures={}, now=Date.now()) {
   const pages=new Map();
   for (const page of captures.pages??[]) {
+    if (page.searchFor != null) continue;
     try {
       const url=new URL(page.url),age=Number(new Date(now))-Date.parse(page.capturedAt);
       if(captures.captureMethod!=="visible_browser" || url.hostname!=="www.ebay.com" ||

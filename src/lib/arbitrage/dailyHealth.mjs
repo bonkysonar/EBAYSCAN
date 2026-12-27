@@ -64,10 +64,11 @@ export function dailyHealth(attempt, report, now = Date.now()) {
   const partial = delivered && reconciled && partialResearch(research, attempt.researchQueue, report) &&
     partialResearch(progress, queue, report) && ["selected","completed","validated","noRows","excluded"]
       .every(key => progress[key] === research[key]) && queue.tasks === attempt.researchQueue.tasks;
+  const limited = complete && (progress.limitedCoverage || research.limitedCoverage);
   const age = Number(now) - Date.parse(attempt?.updatedAt);
   const status = !current ? clock < "05:45" ? "scheduled" : "missing_start"
     : attempt.recheckPending ? "readback_pending"
-    : delivered && partial ? onTime(report.publication.publishedAt, day) ? "verified_partial" : "late_partial"
+    : delivered && (partial || limited) ? onTime(report.publication.publishedAt, day) ? "verified_partial" : "late_partial"
     : delivered ? complete ? onTime(report.publication.publishedAt, day) ? "verified" : "late" : "partial_research"
     : attempt.status === "failed" ? attempt.attempt >= 3 ? "failed" : clock >= "08:15" ? "overdue" : "waiting_repair"
     : ["partial", "published"].includes(attempt.status) ? "readback_pending"

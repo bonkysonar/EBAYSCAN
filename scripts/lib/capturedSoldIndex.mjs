@@ -7,7 +7,7 @@ import { mergeResearchSoldEvidence } from "./soldResearchWindow.mjs";
 export function createCapturedSoldIndex(captures = {}, now = new Date()) {
   const groups = new Map();
   if (captures.captureMethod === "visible_browser") for (const page of captures.pages ?? []) {
-    if (!assessSoldCapture(page, new Date(now)).windowVerified) continue;
+    if (page.searchFor != null || !assessSoldCapture(page, new Date(now)).windowVerified) continue;
     const key = researchQueryKey(page.query), rows = groups.get(key) ?? [];
     rows.push({ ...page, status: "complete" }); groups.set(key, rows);
   }

@@ -171,9 +171,13 @@ const sidecarPath = resolve(
   "arbitrage-finds",
   `product-research-${runId.replace(/[^a-z0-9_-]/gi, "-")}.json`,
 );
+const limitedCoverage = curatedProducts.filter(find => find.limitedSearchWindows?.length).length;
 const finalPayload = {
   ...payload,
-  researchCoverage: { status: selection.excluded.length ? "partial" : "complete", excluded: selection.excluded.length, reason: "Excluded offers remain unpriceable, not researched zero-demand results." },
+  researchCoverage: { status: selection.excluded.length || limitedCoverage ? "partial" : "complete",
+    excluded: selection.excluded.length, limitedCoverage, reason: limitedCoverage ?
+      "Limited search coverage. Some searches could not be verified. Demand remains unknown for those windows." :
+      "Excluded offers remain unpriceable, not researched zero-demand results." },
   createdAt: scanCreatedAt,
   researchCandidates: undefined,
   shadowReserves: undefined,
@@ -271,11 +275,12 @@ function curateFind(find) {
     ebayResearchLatestSaleDate: research.latestSoldDate ?? null,
     ebayResearchRows: (research.rows ?? []).slice(0, 12),
     ebayResearchStatus: research.status,
+    limitedSearchWindows: research.limitedSearchWindows,
     ebayResearchCompletionVersion: 2,
     ebayResearchSearchComplete: researchCheckpointComplete(
       buildProductResearchPlan([find])[0] ?? { variants: [] },
       rawResearch.entries?.find((entry) => entry.findId === find.id),
-      new Date(), payload.researchFirstWindowDays,
+      new Date(), payload.researchFirstWindowDays, payload.runId,
     ),
     ebayResearchUpdatedAt: researchCheckedAt,
     ebayResearchUrl: research.url || find.ebayResearchUrl,
@@ -313,8 +318,8 @@ function curateFind(find) {
   } else if (research.status === "no_rows") {
     output.averageSoldPrice = null;
     output.averageSoldShipping = null;
-    output.oneSellerSoldCount = 0;
-    output.totalSoldCount = 0;
+    output.oneSellerSoldCount = research.limitedSearchWindows ? null : 0;
+    output.totalSoldCount = research.limitedSearchWindows ? null : 0;
     if (!hasDatedVelocityEvidence(find.soldEvidence)) {
       output.soldEvidence = {
         capturedAt: researchCheckedAt,
@@ -327,11 +332,11 @@ function curateFind(find) {
         unitsSold30Days: null,
         unitsSold90Days: null,
         unitsSold365Days: null,
-        unitsSold1095Days: 0,
+        unitsSold1095Days: research.limitedSearchWindows ? null : 0,
         velocityEvidence: "unknown",
       };
     }
-    notes.push(
+    if (!research.limitedSearchWindows) notes.push(
       `Product Research ${priorEmpty ? "last successfully checked this unchanged offer on " + researchCheckedAt + "; deferred until price, identity, stock, evidence or the seven-day retry window changes. Queries: " : "checked "}${research.variants?.join(", ") || "the normalized query"} but found no usable same-record new-vinyl rows.`,
     );
   } else {
@@ -354,6 +359,8 @@ function curateFind(find) {
   if (research.status !== "validated" && output.soldEvidence) {
     output.soldEvidence = { ...output.soldEvidence, annualListingBenchmark: null };
   }
+  if (research.limitedSearchWindows?.length) notes.push(
+    "Limited search coverage. Some searches could not be verified. Demand remains unknown for the affected windows.");
   output.notes = unique(notes);
   return evaluateOpportunity(output, {}, curatedAt);
 }

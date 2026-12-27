@@ -17,6 +17,20 @@ const progress: ArbitrageResearchProgress = {
   researchedRows: 0, limit: 240, outsidePlan: 12, complete: false, status: "incomplete",
 };
 describe("sold research progress visibility", () => {
+  it("shows limited coverage even when collection is complete", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ok:false})));
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<RetailScanStatus payload={{
+      createdAt:"2026-12-19T14:00:00Z",finds:[],
+      researchCoverage:{status:"partial",limitedCoverage:1,excluded:0,reason:"Incomplete searches"},
+      researchProgress:{...progress,planned:1,completed:1,pending:0,noRows:1,complete:true,status:"complete"},
+    }} />));
+    expect(container.textContent).toContain("Limited search coverage for 1 offer.");
+    expect(container.textContent).toContain("Demand remains unknown");
+    expect(container.textContent).not.toContain("0 sales");
+  });
   it("keeps pending and deferred work visible after publication", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ status: "published", researchProgress: progress }) })));
     container = document.createElement("div");
