@@ -21,9 +21,14 @@ try {
   if ($LASTEXITCODE) { throw 'Worker syntax error.' }
   Move-Item -LiteralPath "$worker.next.mjs" -Destination $worker -Force
   Copy-Item -LiteralPath "$PSScriptRoot\board.html" -Destination $homeDir -Force
-  @{history=$History;ledger=$Ledger;google=$google} | ConvertTo-Json | Set-Content -LiteralPath "$homeDir\paths.json" -Encoding utf8
+  @{history=$History;ledger=$Ledger;google=$google;browserCopy=$true} | ConvertTo-Json | Set-Content -LiteralPath "$homeDir\paths.json" -Encoding utf8
   & $node $worker plan
   if ($LASTEXITCODE) { throw 'History check failed.' }
+  $render = & $node $worker render
+  if ($LASTEXITCODE -ne 0 -or ($render | ConvertFrom-Json).browserCopy -ne "updated") {
+    throw 'Browser file could not be prepared. Check the RecordScanner folder under the user profile.'
+  }
+  Write-Output "Link this file in Retail arbitrage: $env:USERPROFILE\RecordScanner\hunt.json"
   if ($Schedule) {
     $current = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     $principal = New-ScheduledTaskPrincipal -UserId $current -LogonType Interactive -RunLevel Limited

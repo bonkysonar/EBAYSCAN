@@ -1,12 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {updateBrowserFile} from "./browserFile.mjs";
 import vm from "node:vm";
 import {sizeBatch,limitFor,netBeforePurchase,makeTargets,matchTarget} from "./targets.mjs";
 import {observation,mergeGoogle,active,reconcile,readWordpress,browserRows,reddit,searchPlan,quoteLeads} from "./discovery.mjs";
 import {webSaleDiscovery} from "../lib/webSaleDiscovery.mjs";
 
 const h=3600000,at="2026-12-26T19:00:00.000Z",now=Date.parse(at);
+test("browser copy refreshes only the finished snapshot without replacing unrelated files",t=>{
+  const root=mkdtempSync(join(tmpdir(),"rs-hunt-test-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const source=join(root,"private");
+  const folder=join(root,"RecordScanner");
+  const file=join(folder,"hunt.json");
+  mkdirSync(source);
+  writeFileSync(join(source,"paths.json"),"private settings");
+  writeFileSync(join(source,"observations.json"),"worker state");
+  for(const n of [1,2]){
+    const value=JSON.stringify({at,records:[{id:n}],leads:[]});
+    writeFileSync(join(source,"hunt.json"),value);
+    updateBrowserFile(source,root);
+    assert.deepEqual(readdirSync(folder),["hunt.json"]);
+    assert.equal(readFileSync(file,"utf8"),value);
+  }
+  writeFileSync(file,"{}");
+  assert.throws(()=>updateBrowserFile(source,root),/Unrecognized/);
+  assert.equal(readFileSync(file,"utf8"),"{}");
+});
 const strong={count:50,d30:50,d45:50,d90:50,age:12,orders:50,linked:50,refundShare:0,cap:18};
 test("batch sizes require observed volume, coverage and condition",()=>{
   assert.equal(sizeBatch(strong),50);
