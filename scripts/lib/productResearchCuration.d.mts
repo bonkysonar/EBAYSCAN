@@ -39,4 +39,5 @@ export function researchCheckpointComplete(
   entry: any,
   now?: Date,
   firstWindowDays?: number,
+  runId?: string,
 ): boolean;

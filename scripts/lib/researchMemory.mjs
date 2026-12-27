@@ -15,6 +15,11 @@ export function rememberResearch(finds, memory = {}, now = Date.now()) {
     ),
   );
   for (const find of finds) {
+    if (find.limitedSearchWindows?.length) {
+      const identity = learningIdentity(find);
+      if (next[identity.key]?.observation === identity.observation) delete next[identity.key];
+      continue;
+    }
     if (
       find.ebayResearchStatus !== "no_rows" ||
       !find.ebayResearchSearchComplete ||

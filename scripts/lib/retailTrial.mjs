@@ -21,9 +21,10 @@ export function scoreTrial(states, now = Date.now()) {
     const correctSelection = !backup || ([1,2,3].includes(backup.slot) && active?.albums?.length === 3 &&
       new Set(active.albums).size === 3 && !state.manifest?.albums?.includes(backup.album) &&
       active.albums.every((album,i) => album === (i === backup.slot-1 ? backup.album : state.manifest?.albums?.[i])));
-    const full = !!verified && correctSelection && state.metrics?.full && completeResearch(state.progress, state.queue);
+    const full = !!verified && correctSelection && state.metrics?.full && !state.progress?.limitedCoverage &&
+      completeResearch(state.progress, state.queue);
     const counted = !!full && !assisted && onTime(proof.publishedAt, day);
-    const outcome = !state ? "missing" : !proof ? state.alert ? "failed" : "unconfirmed" :
+    const outcome = !state ? "missing" : !proof ? state.alert || state.repair?.status === "pending" ? "failed" : "unconfirmed" :
       !verified ? "unconfirmed" : !full ? "partial" : assisted ? "assisted" : counted ? "passed" : "late";
     for (const album of active?.albums ?? []) {
       slots++;

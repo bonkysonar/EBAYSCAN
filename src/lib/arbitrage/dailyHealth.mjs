@@ -21,6 +21,19 @@ export function completeResearch(progress, queue) {
     (progress.selected === undefined || progress.selected === 3);
 }
 
+// Run against just the incoming cohort before any older store history merges.
+export function verifiedDailyRows(progress, rows) {
+  const limited = rows.filter(r=>r.limitedSearchWindows?.length);
+  return !!progress?.complete && rows.length > limited.length &&
+    progress.planned === rows.length && progress.completed === rows.length &&
+    !progress.failed && !progress.pending &&
+    new Set(rows.map(r=>r.id)).size === rows.length &&
+    rows.every(r=>r.ebayResearchSearchComplete === true && ["validated","no_rows"].includes(r.ebayResearchStatus)) &&
+    progress.validated === rows.filter(r=>r.ebayResearchStatus==="validated").length &&
+    progress.noRows === rows.filter(r=>r.ebayResearchStatus==="no_rows").length &&
+    (progress.limitedCoverage ?? 0) === limited.length && !limited.some(r=>r.decision==="BUY");
+}
+
 // A successful delivery may contain fewer reviews than the trial target.
 // Account for every selected offer, including explicit abstentions.
 export function partialResearch(progress, queue, report) {
@@ -60,25 +73,31 @@ export function dailyHealth(attempt, report, now = Date.now()) {
   const progress = report?.latestUpdateResearchProgress ?? report?.researchProgress;
   const queue = report?.latestUpdateResearchQueue ?? report?.researchQueue;
   const complete = delivered && reconciled && !report.researchExclusions?.length &&
+    ["planned","completed","validated","noRows"].every(key=>progress?.[key]===research?.[key]) &&
     completeResearch(research, attempt.researchQueue) && completeResearch(progress, queue);
   const partial = delivered && reconciled && partialResearch(research, attempt.researchQueue, report) &&
     partialResearch(progress, queue, report) && ["selected","completed","validated","noRows","excluded"]
       .every(key => progress[key] === research[key]) && queue.tasks === attempt.researchQueue.tasks;
+  const limitedCoverage = delivered ? Math.max(progress?.limitedCoverage ?? 0, research?.limitedCoverage ?? 0) : 0;
+  const limited = complete && limitedCoverage > 0;
   const age = Number(now) - Date.parse(attempt?.updatedAt);
   const status = !current ? clock < "05:45" ? "scheduled" : "missing_start"
     : attempt.recheckPending ? "readback_pending"
-    : delivered && partial ? onTime(report.publication.publishedAt, day) ? "verified_partial" : "late_partial"
+    : delivered && (partial || limited) ? onTime(report.publication.publishedAt, day) ? "verified_partial" : "late_partial"
     : delivered ? complete ? onTime(report.publication.publishedAt, day) ? "verified" : "late" : "partial_research"
-    : attempt.status === "failed" ? attempt.attempt >= 3 ? "failed" : clock >= "08:15" ? "overdue" : "waiting_repair"
+    : ["failed","recovering"].includes(attempt.status) ? "waiting_repair"
     : ["partial", "published"].includes(attempt.status) ? "readback_pending"
     : clock >= "08:15" ? "overdue"
     : !(age >= -300000 && age < 300000) ? "stalled" : "running";
   return { day, trialDay: trialDay(day), status, current, completed: research?.completed ?? 0,
+    reviewed: (complete || partial) ? Math.max(0, progress.completed - limitedCoverage) : 0,
+    limitedCoverage, researchVerified: status === "verified" || status === "late",
     selected: research?.selected ?? 3, skipped: partial ? research.excluded : 0,
     skippedLabels: partial ? (report.researchExclusions ?? []).map(row => row.label || "Album #" + row.slot) : [],
     ...(backupSlot ? { backupSlot, blockedLabel: reconciled && typeof backup?.label === "string" ? backup.label.slice(0,150) : null } : {}),
     attempts: current ? attempt.attempt ?? 0 : 0, lastPublication: report?.publication?.publishedAt ?? null,
     lastAcquisition: report?.createdAt ?? null, updatedAt: current ? attempt.updatedAt : null,
     lastAttempt: current ? attempt.startedAt : null,
-    verified: status === "verified" || status === "verified_partial", deadlinePassed: clock >= "08:41" };
+    deliveryVerified: ["verified","late","verified_partial","late_partial"].includes(status),
+    verified: status === "verified", deadlinePassed: clock >= "08:41" };
 }

@@ -1,5 +1,9 @@
 # Retail scanner audit and improvement plan
 
+## Vinyl scanner recovery (2026-12-27)
+
+For scheduled scans, follow [the daily operating guide](DAILY_RETAIL_OPERATIONS.md). Keep diagnostics private and work through verification before claiming recovery. Earlier procedures below are reference material.
+
 Audit date: September 4, 2026. Scope: the live Retail Arbitrage and Site-wide Sales pages, their publication API, local daily artifacts from August 24–September 4, the daily automation, and the discovery, pricing, research, ranking, and publication code. This document records the pre-implementation audit. The subsequent implementation is documented in RETAIL_ARBITRAGE.md, DATA_MODEL.md, DECISIONS.md, and TEST_PLAN.md.
 
 The scanner needs to optimize for useful buying decisions. At present, it gathers many offers, chooses a largely price-driven research sample, and presents most of the unresolved sample to David. Campaign recognition, product identity, evidence completion, and publication reliability all lose useful opportunities along the way.

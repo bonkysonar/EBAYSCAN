@@ -4,7 +4,7 @@ This guide describes the record-buying workflow used by the Retail Arbitrage and
 
 ## Scheduled daily scan
 
-The primary and repair workers use `scripts/runDailyRetailSupervisor.mjs run`. See [the daily operations guide](DAILY_RETAIL_OPERATIONS.md) for the three-attempt budget, hosted readback and outage delivery.
+The primary and repair workers use `scripts/runDailyRetailSupervisor.mjs run`. See [the daily operations guide](DAILY_RETAIL_OPERATIONS.md) for the continuous repair schedule, hosted readback and private incident records.
 
 ## Local discovery and research
 
@@ -298,16 +298,16 @@ Local feedback changes the browser's working queues; it does not alter retailer 
 
 ## Daily Automation
 
-The `daily-vinyl-retail-arbitrage-scan` automation runs daily at 5:30 a.m. Los Angeles time. Manual follow-up runs can still refresh bounded active sources. First run `node scripts/runRetailWorkflow.mjs --preflight`: this checks connectivity and the automatic credential against the fixed production destination without writing data or printing credentials. A denied network request must be resolved through the execution tool's approval mechanism, never by bypassing the restriction or treating the failure as retailer evidence. Its workflow is:
+The [daily operating guide](DAILY_RETAIL_OPERATIONS.md) governs vinyl retail automation. One local schedule owns scanning, recovery, Google and Reddit discovery, and trial review. Keep failures private, diagnose the cause, apply a safe correction and verify the result independently. Report a repair only after the evidence confirms it. Preserve the last verified findings and original timestamps. Keep blocked records unpriced and continue independent reviews.
 
 1. Refresh sanitized eBay Fulfillment/Finances history with the incremental overlap.
 2. Run the broad source scan and retain honest page-level coverage.
 3. Keep the raw artifact as a draft and enrich active eBay evidence when credentials permit.
 4. Build the find-ID Product Research plan.
 5. Gather or ingest sold research without patching source code for individual titles.
-6. Curate once through the canonical evaluator.
+6. Reconcile refreshed listings with the frozen selection, skip documented isolated mismatches and recheck remaining rows.
 7. Validate the final artifact and publish it once.
-8. Report coverage, evidence status, adaptive priority, and decisions.
+8. Run the private audit and address any follow-up. Communicate verified resolutions only.
 
 The automation must not edit the curator for individual titles, publish a draft, buy anything, submit retailer or marketplace transaction forms, change listings, or dismiss user feedback. Saving observed evidence to the local inbox is allowed.
 
@@ -333,7 +333,7 @@ npx vitest run src/tests/saleCampaignLifecycle.test.ts src/tests/arbitrageFindsA
 
 Run `npm run arbitrage:daily` to prepare a daily broad scan or a bounded campaign refresh. It returns an exact context path, draft path, and research checkpoint path. `--full` forces a broad scan. The cadence file records the last broad attempt; it never substitutes an older draft after a failed command.
 
-The daily automation runs at 5:30 local. Follow-up refreshes check up to twelve sources, pinning up to six priority active-campaign sources and rotating the others. Retailer blocks remain unknown coverage. Requests to a host stop after a final 403/429, and offer verification has a three-minute pass budget. No browser fingerprint or access-control workaround is used.
+Historical manual workflow only. Use the daily operating guide for all scheduled work.
 
 Research uses the retained pool (up to 240 products), not the preliminary visible 80. Use the normal signed-in browser and save each completed artist/album search immediately. Start the local inbox with `node scripts/serveRetailObservationInbox.mjs`; `http://127.0.0.1:4319/` stores visible retailer observations, and `/research` stores visible Seller Hub rows in `exports/arbitrage-finds/browser-product-research.json`. Capture the actual query, URL, timestamp, displayed date window, New/Vinyl filters, rows, and whether pagination is complete. No cookies, credentials, hidden page state, or raw account data belong in either file.
 

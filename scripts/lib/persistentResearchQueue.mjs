@@ -1,4 +1,5 @@
 import { researchSelection } from "./researchExclusions.mjs";
+import { dailySearches, soldTaskId } from "./dailySoldSearch.mjs";
 import { createHash } from "node:crypto";
 import { buildProductResearchPlan, curateResearchForFind } from "./productResearchCuration.mjs";
 import { importBrowserSoldResearch } from "./browserSoldResearch.mjs";
@@ -25,7 +26,8 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
   for (const plan of buildProductResearchPlan(pool)) {
     for (const variant of plan.variants) {
       const key = researchQueryKey(variant.query);
-      const group = groups.get(key) ?? { query: variant.query, order: groups.size, lane: plan.discoveryLane || "exploration", targets: [] };
+      const group = groups.get(key) ?? { query: variant.query, order: groups.size, lane: plan.discoveryLane || "exploration",
+        searchProfile: plan.searchProfile, targets: [] };
       group.targets.push(byId.get(plan.findId));
       groups.set(key, group);
     }
@@ -33,11 +35,15 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
   const pagesByQuery = new Map();
   const savedPages = captures.captureMethod === "visible_browser" ? captures.pages ?? [] : [];
   const availablePages = [...savedPages, ...imported.entries.flatMap(entry => entry.runs ?? [])];
-  for (const page of captureRevisions(availablePages.filter(page => groups.has(researchQueryKey(page.query))), now)) {
+  for (const page of captureRevisions(availablePages.filter(page => page.searchFor == null && groups.has(researchQueryKey(page.query))), now)) {
     const key = researchQueryKey(page.query), pages = pagesByQuery.get(key) ?? [];
     pages.push({ page, quality: assessSoldCapture(page, new Date(now)) });
     pagesByQuery.set(key, pages);
   }
+  // Only the importer may associate a broader table with a base query.
+  // Never group raw title/artist captures by their literal keywords.
+  const boundPages = new Map(imported.entries.map(entry =>
+    [entry.findId, entry.runs.filter(run => run.searchFor).map(page => ({ page, quality: assessSoldCapture(page, now) }))]));
   const nextState = {};
   for (const [key, entry] of Object.entries(state.entries ?? {})) {
     if (/^[a-f0-9]{64}$/.test(key) && Number(now) - Date.parse(entry.lastSeenAt) <= 30 * DAY) nextState[key] = safeState(entry);
@@ -49,6 +55,9 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
   const tasks = [], editionReviews = [], reviewedEditions = [], sourcing = [];
   for (const group of groups.values()) {
     const pages = pagesByQuery.get(researchQueryKey(group.query)) ?? [];
+    if (group.targets.length === 1 && group.searchProfile && payload.profitHunt && payload.researchFirstWindowDays === 365)
+      pages.push(...boundPages.get(group.targets[0].id) ?? []);
+    else group.searchProfile = null;
     const evidence = group.targets.map(find => {
       const research = curateResearchForFind(find, imported, new Date(now));
       const priced = research.status === "validated" ? evaluateOpportunity({
@@ -120,6 +129,7 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
     deferred: Math.max(0, actionable.length - entries.length), editionReviews: editionReviews.length, reviewedEditions: reviewedEditions.length,
   };
   if (summary.pending || summary.repair || summary.refresh || summary.editionReviews || !summary.tasks) summary.coverage = "partial";
+  if (tasks.some(task => task.limitedCoverage)) summary.coverage = "partial";
   const intervalHours = Math.max(0, (Number(now) - Date.parse(state.updatedAt)) / 3600000) || null;
   const newlyCollected = tasks.reduce((count, task) => count + Math.max(0, (nextState[task.taskId].collectionCount ?? 0) - (state.entries?.[task.taskId]?.collectionCount ?? 0)), 0);
   const freshnessLosses = tasks.filter(task => task.status !== "complete" && state.entries?.[task.taskId]?.status === "complete").length;
@@ -134,20 +144,29 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
     plan: { version: 2, runId: payload.runId, createdAt: timestamp, entries, completed: tasks.filter(task => task.status === "complete"), retryLater: tasks.filter(task => task.retryAfter), editionReviews, reviewedEditions, sourcing, summary, metrics, status: "ready" } };
 
   function addTask(group, pages, evidence, periodDays) {
-    const taskId = hash(`${researchQueryKey(group.query)}:${periodDays}`);
+    const taskId = soldTaskId(group.query, periodDays);
+    const searches = dailySearches(group.searchProfile, payload.runId, periodDays);
     const prior = nextState[taskId] ?? {};
     const relevant = pages.filter(({ quality }) => quality.periodDays === periodDays || !quality.periodDays)
       .sort((a,b) => Date.parse(b.page.capturedAt) - Date.parse(a.page.capturedAt));
     const usable = relevant.filter(({ quality }) => quality.searchComplete && quality.periodDays === periodDays);
+    const selected = searches.length && evidence[0]?.research.selectedSearches?.[periodDays];
     const accepted = usable.find(({ page }) => payload.researchFirstWindowDays !== 365 ||
-      currentDailyCapture(page, now));
+      (currentDailyCapture(page, now) && (!selected ||
+        (page.capturedAt === selected.capturedAt && researchQueryKey(page.query) === researchQueryKey(selected.query)))));
     const latest = relevant[0];
     const status = accepted ? "complete" : usable.length || latest?.quality.reasonCodes.includes("capture_stale") ? "refresh" : latest ? "repair" : "pending";
     const reasonCodes = accepted ? [] : latest?.quality.reasonCodes ?? [];
     const revision = latest ? hash(`${latest.page.url}:${latest.page.capturedAt}:${latest.quality.reasonCodes.join(",")}`) : prior.lastAttemptRevision;
     const attemptCount = (prior.attemptCount ?? 0) + (revision && revision !== prior.lastAttemptRevision ? 1 : 0);
     const lastAttemptAt = iso(latest?.page.capturedAt) ?? prior.lastAttemptAt ?? null;
-    const retryAt = status === "repair" && reasonCodes.includes("capture_failed") && lastAttemptAt
+    // A disabled filter needs visible repair and a diagnostic. Preserve the
+    // normal backoff for access, provider and other unclassified failures.
+    const filterRepair = searches.length && reasonCodes.includes("filters_unverified") &&
+      !latest.page.error && latest.page.status === "failed" &&
+      /^filters_unverified(?:$|:)/.test(latest.page.failureReason) &&
+      !/captcha|denied|challenge|timeout|timed out|rate limit|authenticat|sign.in|429|403|network/i.test(latest.page.failureReason);
+    const retryAt = !filterRepair && status === "repair" && reasonCodes.includes("capture_failed") && lastAttemptAt
       ? Date.parse(lastAttemptAt) + Math.min(360, 10 * 2 ** Math.min(6, Math.max(0, attemptCount - 1))) * 60000 : null;
     const retryAfter = retryAt > Number(now) ? new Date(retryAt).toISOString() : null;
     nextState[taskId] = { firstSeenAt: prior.firstSeenAt ?? timestamp, lastSeenAt: timestamp,
@@ -156,8 +175,20 @@ export function buildPersistentResearchQueue(payload, { captures = {}, checkpoin
       lastCollectedAt: iso(accepted?.page.capturedAt) ?? prior.lastCollectedAt ?? null,
       collectionCount: (prior.collectionCount ?? 0) + (accepted && iso(accepted.page.capturedAt) !== prior.lastCollectedAt ? 1 : 0) };
     const url = buildEbayProductResearchUrl(group.query, { dayRange: periodDays });
+    // An empty or incompatible complete table is still valid collection.
+    // A subsequent search may improve it, but must never erase it.
+    const limited = evidence.some(({research}) => research.limitedSearchWindows?.includes(periodDays));
+    const tried = usable.filter(({page}) => currentDailyCapture(page, now))
+      .map(({page}) => searches.findIndex(search => search.searchFor === page.searchFor));
+    const nextIndex = Math.max(-1, ...tried) + 1;
+    const optional = accepted?.quality.windowVerified && limited && searches[nextIndex] &&
+      !reviewedEditions.some(review => review.findId === group.targets[0].id);
     tasks.push({ taskId, query: group.query, periodDays, url, status, reasonCodes, acceptedAt: iso(accepted?.page.capturedAt),
+      ...(searches.length ? { searches, ...(optional ? { nextSearchIndex: nextIndex } : {}) } : {}),
+      ...(selected ? { capturedQuery: selected.query } : {}),
       repairs: accepted ? [] : latest?.quality.repairs ?? [], retryAfter, lane: group.lane, order: group.order,
+      ...(limited ? { limitedCoverage: true,
+        missingSearchIndexes: searches.map(s=>s.index).filter(index=>!tried.includes(index)) } : {}),
       evidenceIncomplete: accepted ? !accepted.quality.windowVerified : true,
       evidenceReasonCodes: accepted?.quality.reasonCodes ?? reasonCodes,
       firstSeenAt: nextState[taskId].firstSeenAt, lastAttemptAt,

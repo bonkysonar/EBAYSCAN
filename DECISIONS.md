@@ -1,5 +1,9 @@
 ﻿# Decisions
 
+## Vinyl scanner recovery (2026-12-27)
+
+The [daily operating guide](DAILY_RETAIL_OPERATIONS.md) governs vinyl retail automation. One local schedule owns scanning, recovery, Google and Reddit discovery, and trial review. Keep failures private, diagnose the cause, apply a safe correction and verify the result independently. Report a repair only after the evidence confirms it. Preserve the last verified findings and original timestamps. Keep blocked records unpriced and continue independent reviews. The independent receipt check and per-album evidence determine resolution. Keep the 30-day scoring rules unchanged. The GitHub status check runs manually only.
+
 ## 2026-09-29: Homepage accountability and open-web discovery
 
 David requested a deep refresh after repeated low-usefulness scans. Account for every VinylPriceDrop homepage card separately from bounded feed extras and retailer verification. Preserve expired/access-failed/deferred outcomes. Reserve the existing 10% unproven research allowance before prior-demand records fill the cap, distributed across sources; buy gates are unchanged. Capture Google searches through the local inbox; only existing same-host retailers enter automated verification. New domains remain visible, unverified onboarding leads until reviewed. Source-list coverage is not whole-market coverage. Svart is a bounded browser-only source, not a repaired full catalog.

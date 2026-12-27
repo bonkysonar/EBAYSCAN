@@ -27,7 +27,7 @@ Then open the Vite URL shown in the terminal, usually `http://127.0.0.1:5173`.
 
 ## Daily scanner
 
-The [installed worker](DAILY_RETAIL_OPERATIONS.md) runs the bounded profit hunt with a three-album daily target. One isolated failed search may use one screened backup from that same acquisition once the two independent reviews are current. The blocked album remains unpriced and visible separately. A service outage or an incomplete replacement cannot satisfy the target. It records each attempt independently of the last verified report. The public [health check](https://ebayscan.vercel.app/api/arbitrage/operations?action=health) checks the Pacific date, worker heartbeat, completed research windows and publication hashes. The 30-day trial scores fully verified reports delivered by 8:40 a.m. Pacific and tracks sourcing results separately.
+The [daily operating guide](DAILY_RETAIL_OPERATIONS.md) governs vinyl retail automation. One local schedule owns scanning, recovery, Google and Reddit discovery, and trial review. Keep failures private, diagnose the cause, apply a safe correction and verify the result independently. Report a repair only after the evidence confirms it. Preserve the last verified findings and original timestamps. Keep blocked records unpriced and continue independent reviews. A matched delivery proves that a report reached the site. Full research requires three verified reviews with no unresolved, excluded or limited windows. One replacement may come from the original screened set. Preserve every BUY requirement even on a zero-BUY day.
 
 ## Local retail profit hunt
 
@@ -94,7 +94,7 @@ ARBITRAGE_UPLOAD_URL=https://ebayscan.vercel.app/api/arbitrage/upload
 ARBITRAGE_UPLOAD_TOKEN=same_shared_secret_as_production
 ```
 
-The scanner writes a timestamped draft in `exports/arbitrage-finds/`; drafts are never publishable. The daily workflow builds the Product Research plan, curates one final artifact, validates that exact file, and uploads it once. The server rejects low-coverage or targeted/partial new runs instead of replacing the latest trustworthy publication.
+The supervisor validates the selected cohort and refreshed offers, publishes verified findings once and checks the public readback. Isolated incomplete items remain unpriced. An empty or unresolved final stays in recovery. Run node scripts/vinylDesk.mjs plan in the installed runner to see which activities are due.
 
 Retail Arbitrage is candidate-first. Its default queue shows source-linked Tier A/B/C records even when no row clears every automatic `BUY` gate: A is fully verified, B is promising product-level evidence with at least one proof gap, and C is a research lead rather than a value claim. Each selected record has both a three-year Seller Hub Product Research link and a public eBay Sold/Completed fallback.
 
@@ -328,4 +328,3 @@ Browse API search currently powers barcode, catalog-number, and manual text inpu
 Choose **Copy Checkpoint** in the analyzer containing the completed run. In the destination analyzer, choose **Paste Checkpoint**, paste the copied text, and choose **Import and Save Checkpoint**. This transfers the full queue, evidence timestamps, tags, notes, and proposed prices without reading a local file. The app confirms success only after the replacement queue is saved in that browser. No eBay prices are changed.
 
 The existing CSV/JSON file importer remains available. If the browser cannot read a selected file, it now opens the paste fallback and explains recovery. Plain checkpoint JSON also works in the paste field. Expired comparison evidence is removed on import while review proposals are preserved; timestamps are never refreshed by transfer.
-

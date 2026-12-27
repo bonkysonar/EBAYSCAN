@@ -1,5 +1,9 @@
 ﻿# Project Brief
 
+## Vinyl scanner recovery (2026-12-27)
+
+The [daily operating guide](DAILY_RETAIL_OPERATIONS.md) governs vinyl retail automation. One local schedule owns scanning, recovery, Google and Reddit discovery, and trial review. Keep failures private, diagnose the cause, apply a safe correction and verify the result independently. Report a repair only after the evidence confirms it. Preserve the last verified findings and original timestamps. Keep blocked records unpriced and continue independent reviews.
+
 Record Scanner is a local-first vinyl resale triage app for quickly deciding whether a record is probably below a configurable processing threshold, probably worth keeping, or too ambiguous to skip without manual review.
 
 It is not an exact pressing identifier, grading tool, or automated listing/pricing engine. The MVP is a culling assistant that saves attention for records where human judgment matters.

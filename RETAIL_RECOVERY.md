@@ -1,5 +1,9 @@
 # Retail deal recovery — October 28, 2026
 
+## Vinyl scanner recovery (2026-12-27)
+
+For scheduled scans, follow [the daily operating guide](DAILY_RETAIL_OPERATIONS.md). Keep diagnostics private and work through verification before claiming recovery. Earlier procedures below are reference material.
+
 The scanner encountered the reported Talking Heads and AC/DC offers, but hid them behind definitive economics rejections using incomplete evidence or assumed costs. Separately, the daily workflow grew to 6,002 required offer searches. Evidence expired faster than it was collected, and fresh discovery could not reach publication. These were functional failures, not evidence that no deals existed.
 
 ## Changes

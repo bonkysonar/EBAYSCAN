@@ -1,4 +1,4 @@
-import { parseProductResearchRow } from "./productResearchCuration.mjs";
+import { parseProductResearchRow } from "./soldRow.mjs";
 import { verifiedResearchWindow, verifiedResearchFilters } from "./soldResearchWindow.mjs";
 import { observedSoldRowIdentities, confirmedSamePageRedactions } from "./observedSoldRowIdentity.mjs";
 
@@ -9,7 +9,7 @@ export const CAPTURE_REPAIRS = {
   capture_stale: "Refresh this search; the saved capture is more than seven days old.",
   capture_time_invalid: "Save the actual capture timestamp.",
   research_url_invalid: "Save the visible Seller Hub Product Research URL.",
-  query_mismatch: "Save the artist-and-album query shown in the search field and URL.",
+  query_mismatch: "Save the exact planned query shown in the search field and URL.",
   filters_unverified: "Select and confirm Sold, New, and Vinyl Records.",
   pagination_incomplete: "Finish every result page, then mark pagination complete.",
   rows_invalid: "Capture the complete sold table with prices, quantities, dates, and listing links.",
@@ -34,6 +34,15 @@ export function assessSoldCapture(page = {}, now = new Date()) {
     if (url.protocol !== "https:" || url.hostname !== "www.ebay.com" || url.pathname !== "/sh/research" || url.username || url.password || url.port) add("research_url_invalid");
     if (!researchQueryKey(page.query) || researchQueryKey(url.searchParams.get("keywords")) !== researchQueryKey(page.query)) add("query_mismatch");
     if (!verifiedResearchFilters(page, url)) add("filters_unverified");
+    if (page.searchFor != null) {
+      const params = url.searchParams;
+      if (params.get("keywords") !== page.query || !/^[a-f0-9]{64}$/.test(page.searchFor)) add("query_mismatch");
+      if (params.get("marketplace") !== "EBAY-US" ||
+          ["keywords", "marketplace", "dayRange", "categoryId", "conditionId", "tabName"].some(k => params.getAll(k).length > 1) ||
+          page.observedFilters?.tabName !== "SOLD" || page.observedFilters?.conditionId !== "1000" ||
+          page.observedFilters?.categoryId !== "176985") add("filters_unverified");
+      if (page.completePagination !== true) add("pagination_incomplete");
+    }
   } catch { add("research_url_invalid"); }
   if (page.condition !== "New" || page.category !== "Vinyl Records") add("filters_unverified");
   if (page.complete !== true || page.completePagination === false) add("pagination_incomplete");
@@ -41,6 +50,9 @@ export function assessSoldCapture(page = {}, now = new Date()) {
   const importable = issues.length === 0;
   const window = verifiedResearchWindow(page, now, [30, 90, 365, 1095]);
   if (!window) add("window_unverified");
+  if (page.searchFor != null && (!currentDailyCapture(page, now) || ![30,90,365].includes(window?.duration) ||
+      Number(url?.searchParams.get("dayRange")) !== window?.duration ||
+      (page.periodDays != null && Number(page.periodDays) !== window?.duration))) add("window_unverified");
   const rows = Array.isArray(page.rows) ? page.rows.map(parseProductResearchRow) : [];
   const invalidRows = rows.filter(row => !row.title || !(row.avgSoldPrice > 0) || !Number.isInteger(row.totalSold) || row.totalSold <= 0 || !Number.isFinite(Date.parse(row.dateLastSold)));
   const malformedVisibleRows = invalidRows.filter(row => !/listing has been removed for a policy violation/i.test(row.title ?? ''));
@@ -49,7 +61,8 @@ export function assessSoldCapture(page = {}, now = new Date()) {
   if (identities.duplicate) add("duplicate_listings");
   if (invalidRows.length) add("rows_invalid");
   if (window && rows.some(row => Date.parse(row.dateLastSold) < window.start || Date.parse(row.dateLastSold) > window.end)) add("row_date_outside_window");
-  const observed = importable && Boolean(window) && !malformedVisibleRows.length && !issues.includes("row_date_outside_window");
+  const observed = importable && Boolean(window) && !issues.includes("window_unverified") &&
+    !malformedVisibleRows.length && !issues.includes("row_date_outside_window");
   const collectionOnly = observed && identities.duplicate && confirmedSamePageRedactions(page, window, now);
   return {
     version: 1, importable, status: collectionOnly ? "collected_unpriced" : issues.length ? "repair" : "complete",
@@ -73,7 +86,7 @@ export function currentDailyCapture(page, now) {
 export function captureRevisions(pages, now) {
   const chosen = new Map();
   for (const page of pages) {
-    const key = JSON.stringify([researchQueryKey(page.query), page.url, page.capturedAt]);
+    const key = JSON.stringify([researchQueryKey(page.query), page.url, page.capturedAt, page.searchFor]);
     const old = chosen.get(key);
     if (!old) { chosen.set(key, page); continue; }
     if (old.captureConflict || page.captureConflict) {
@@ -95,7 +108,7 @@ export function mergeSoldCaptures(previous = [], incoming = [], now = new Date()
   for (const page of captureRevisions([...previous, ...incoming], now)) {
     const quality = assessSoldCapture(page, now);
     const collectionState = quality.searchComplete ? "collected" : "unfinished";
-    const key = `${researchQueryKey(page.query)}:${page.url}:${collectionState}`;
+    const key = JSON.stringify([researchQueryKey(page.query), page.url, collectionState, page.searchFor]);
     const old = pages.get(key);
     if (!old || Date.parse(page.capturedAt) >= Date.parse(old.capturedAt)) pages.set(key, { ...page, captureAssessment: quality });
   }

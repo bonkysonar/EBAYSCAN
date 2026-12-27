@@ -94,6 +94,19 @@ describe("retailer update and review contracts", () => {
     expect(result).toMatchObject({ researchQueue: { distinctQueries: 140, reused: 60, repair: 0, pending: 80 } });
   });
 
+  it("keeps limited coverage visible separately from completed collection", async () => {
+    process.env.ARBITRAGE_UPLOAD_TOKEN = "test-secret";
+    delete process.env.BLOB_READ_WRITE_TOKEN;
+    const cwd = mkdtempSync(join(tmpdir(), "retail-limited-"));
+    directories.push(cwd);
+    await retailOperations(cwd, "POST", {
+      runId: "test-coverage", startedAt: at, status: "partial",
+      researchProgress: { planned: 3, completed: 3, validated: 2, noRows: 1, limitedCoverage: 1 },
+    }, "test-secret");
+    expect(await retailOperations(cwd, "GET", null)).toMatchObject({
+      researchProgress: { complete: true, coverage: "partial", limitedCoverage: 1 },
+    });
+  });
   it("updates one retailer while retaining the other offer timestamp and broad-scan date", () => {
     const old = "2026-08-01T12:00:00Z";
     const result = mergeVerifiedSourceUpdates(

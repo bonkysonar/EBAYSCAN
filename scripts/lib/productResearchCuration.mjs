@@ -1,10 +1,12 @@
-import { currentDailyCapture } from "./soldCaptureQuality.mjs";
+import { parseProductResearchRow, cleanText, roundMoney } from "./soldRow.mjs";
+export { parseProductResearchRow } from "./soldRow.mjs";
+import { fallbackIndex, soldSearchProfile } from "./dailySoldSearch.mjs";
 import { verifiedWindowSales, verifiedResearchWindow } from "./soldResearchWindow.mjs";
 import { pressingFacts, pressingConflict } from "../../src/lib/arbitrage/pressingIdentity.mjs";
 import { annualListingBenchmark } from "../../src/lib/arbitrage/annualDemand.mjs";
 import { retailEligibility, hasResearchableRetailIdentity } from "./retailIdentity.mjs";
 import { verifiedSoldItemIdentity } from "./soldItemIdentity.mjs";
-import { assessSoldCapture, researchQueryKey } from "./soldCaptureQuality.mjs";
+import { assessSoldCapture, currentDailyCapture, researchQueryKey } from "./soldCaptureQuality.mjs";
 import { ACTIVE_EVIDENCE_FIELDS } from "./activeEvidenceCache.mjs";
 import { isRecordArtworkMerchandiseTitle } from "../../src/lib/arbitrage/marketplaceProductClassification.mjs";
 import { extractEditionIdentity, releaseTitleMismatch, sameDistinctiveVariant } from "../../src/lib/arbitrage/activeEbayMatching.mjs";
@@ -94,7 +96,9 @@ export function buildProductResearchPlan(finds, options = {}) {
       (Number.isInteger(right.researchOrder) ? right.researchOrder : Number.MAX_SAFE_INTEGER))
     .map((find) => {
       const variants = researchVariantDetails(find);
+      const searchProfile = soldSearchProfile(find, variants);
       return {
+        ...(searchProfile ? { searchProfile } : {}),
         artist: find.artist,
         identityStatus: find.identityStatus,
         requiresIdentityConfirmation: find.identityStatus === "unresolved" || /^unknown artist$/i.test(find.artist ?? ""),
@@ -145,6 +149,7 @@ export function curateResearchForFind(find, rawResearch, now = new Date()) {
   for (const candidate of candidates) {
     const evidence = bestEvidenceForEntry(find, candidate.entry, now, {
       exactEntry: candidate.exactEntry,
+      runId: rawResearch.runId,
     });
     if (
       !best ||
@@ -161,13 +166,77 @@ export function curateResearchForFind(find, rawResearch, now = new Date()) {
   return best;
 }
 
+function matchedSoldRows(find, run, now) {
+  if (run.error || ["failed", "unavailable", "blocked"].includes(run.status) ||
+      (run.recheckedPage && !assessSoldCapture(run, now).windowVerified) ||
+      hasUnresolvedSeriesIdentity(find, run.rows ?? [])) return [];
+  const target = run.searchFor ? find : { ...find, researchQuery: find.researchQuery || run.query,
+    researchRunQuery: run.query };
+  const abbreviated = !run.searchFor && find.requireFastTurn &&
+    fallbackReleaseTitle(find) !== normalizeCanonicalResearchTitle(find.title);
+  return (run.rows ?? []).map(parseProductResearchRow)
+    .filter(row => row.totalSold > 0 && row.avgSoldPrice !== null)
+    .map(row => {
+      const identity = verifiedSoldItemIdentity(row, now);
+      // Details from this exact item may supplement, never replace, its title.
+      const matchText = identity ? row.title + " " + identity.editionText : row.title;
+      const { itemIdentityEvidence, ...sale } = row;
+      let matchScore = productResearchRowMatchScore(target, matchText, run.searchFor ? row.title : null);
+      // An identical pressing may already be in the specific table under
+      // the abbreviated title. Apply the same strict proof before widening.
+      if (abbreviated && confidenceForScore(matchScore) !== "high")
+        matchScore = productResearchRowMatchScore(find, matchText, row.title);
+      return { ...sale, ...(identity ? { verifiedItemIdentity: identity } : {}), matchScore };
+    })
+    .filter(row => find.requireFastTurn ? confidenceForScore(row.matchScore) === "high" : row.matchScore >= 0.68);
+}
+
+// Use one complete table per window. Prefer the most specific search with
+// compatible rows, never the largest count or price across overlapping queries.
+function selectSearchRuns(find, runs, now, options) {
+  const profile = options.exactEntry && options.runId && find.requireFastTurn &&
+    soldSearchProfile(find, researchVariantDetails(find));
+  if (!profile) return { runs: runs.filter(run => run.searchFor == null) };
+  const latest = new Map();
+  for (const run of runs) {
+    const quality = assessSoldCapture(run, now);
+    if (!quality.searchComplete || ![30,90,365].includes(quality.periodDays) || !currentDailyCapture(run, now)) continue;
+    const index = run.searchFor != null ? fallbackIndex(profile, options.runId, run, quality) :
+      researchQueryKey(run.query) === researchQueryKey(profile.choices[0].query) ? 0 : -1;
+    if (index < 0 || (new URL(run.url).searchParams.get("marketplace") ?? "EBAY-US") !== "EBAY-US") continue;
+    const key = quality.periodDays + "/" + index;
+    const prior = latest.get(key);
+    if (!prior || run.observedWindow.endDate > prior.run.observedWindow.endDate ||
+        (run.observedWindow.endDate === prior.run.observedWindow.endDate &&
+        Date.parse(run.capturedAt) > Date.parse(prior.run.capturedAt)))
+      latest.set(key, { run, index, days: quality.periodDays, verified: quality.windowVerified });
+  }
+  const selected = new Map();
+  const matches = new Map();
+  const covered = new Map();
+  for (const { run, days, verified } of [...latest.values()].sort((a,b) => a.index - b.index)) {
+    if (verified) covered.set(days, (covered.get(days) ?? 0) + 1);
+    if (matches.get(selected.get(days))?.length) continue;
+    const rows = matchedSoldRows(find, run, now);
+    if (!selected.has(days) || rows.length) {
+      selected.set(days, run);
+      matches.set(run, rows);
+    }
+  }
+  // Recompute coverage from current observations, even on checkpoint rebuild.
+  const limited = [...selected.keys()].filter(days => !matches.get(selected.get(days)).length &&
+    (covered.get(days) ?? 0) < profile.choices.length);
+  return { runs: [...selected.values()], matches, limited };
+}
+
 export function bestEvidenceForEntry(
   find,
   entry,
   now = new Date(),
   options = {},
 ) {
-  const variants = entry.runs.map((run) => run.query).filter(Boolean);
+  const { runs, matches, limited } = selectSearchRuns(find, entry.runs, now, options);
+  const variants = runs.map((run) => run.query).filter(Boolean);
   const exactEntry = options.exactEntry === true;
   let best = null;
   const verifiedPeriods = [];
@@ -175,7 +244,7 @@ export function bestEvidenceForEntry(
   const annualQueries = new Set(researchVariants(find).map(researchQueryKey));
   const windowKey = (days, query) => days === 365 ? `365/${researchQueryKey(query)}` : days;
   const newestWindows = new Map();
-  for (const run of entry.runs) {
+  for (const run of runs) {
     if (run.error || ["failed", "unavailable", "blocked"].includes(run.status)) continue;
     const window = verifiedResearchWindow(run, now);
     if (!window || !Array.isArray(run.rows)) continue;
@@ -185,39 +254,19 @@ export function bestEvidenceForEntry(
     if (!prior || window.end > prior.end || (window.end === prior.end && Date.parse(run.capturedAt) > Date.parse(prior.run.capturedAt))) newestWindows.set(key, { ...window, run });
   }
 
-  for (const run of entry.runs) {
+  for (const run of runs) {
     const metadata = verifiedResearchWindow(run, now);
     const key = windowKey(metadata?.duration, run.query);
-    if (find.requireFastTurn && (!metadata || !exactEntry || !annualQueries.has(researchQueryKey(run.query)) ||
+    const planned = Boolean(run.searchFor) || annualQueries.has(researchQueryKey(run.query));
+    if (find.requireFastTurn && (!metadata || !exactEntry || !planned || !currentDailyCapture(run, now) ||
         newestWindows.get(key)?.run !== run ||
         (new URL(run.url).searchParams.get("marketplace") ?? "EBAY-US") !== "EBAY-US")) continue;
     if (metadata && newestWindows.has(key) && newestWindows.get(key).run !== run) continue;
-    const matchFind = {
-      ...find,
-      researchQuery: find.researchQuery || run.query,
-      researchRunQuery: run.query,
-    };
-    const queryFailed =
-      Boolean(run.error) ||
-      ["failed", "unavailable", "blocked"].includes(run.status);
-    const rows = (queryFailed || (run.recheckedPage && !assessSoldCapture(run, now).windowVerified) ||
-      hasUnresolvedSeriesIdentity(find, run.rows ?? []) ? [] : (run.rows ?? []))
-      .map(parseProductResearchRow)
-      .filter((row) => row.totalSold > 0 && row.avgSoldPrice !== null)
-      .map((row) => {
-        const identity = verifiedSoldItemIdentity(row, now);
-        // Keep the actual sold title, price, quantity and date intact. Appending
-        // observed details cannot erase explicit color/format/damage conflicts.
-        const matchText = identity ? `${row.title} ${identity.editionText}` : row.title;
-        const { itemIdentityEvidence, ...sale } = row;
-        return { ...sale, ...(identity ? { verifiedItemIdentity: identity } : {}),
-          matchScore: productResearchRowMatchScore(matchFind, matchText) };
-      })
-      .filter((row) => find.requireFastTurn ? confidenceForScore(row.matchScore) === "high" : row.matchScore >= 0.68);
+    const rows = matches?.get(run) ?? matchedSoldRows(find, run, now);
 
     const windowSales = exactEntry ? verifiedWindowSales(rows, run, now) : null;
     if (exactEntry && metadata?.duration === 365 && newestWindows.get(key)?.run === run &&
-        annualQueries.has(researchQueryKey(run.query))) {
+        planned) {
       const complete = assessSoldCapture(run, now).windowVerified &&
         (new URL(run.url).searchParams.get("marketplace") ?? "EBAY-US") === "EBAY-US" &&
         Number(now) - Date.parse(run.capturedAt) < 6 * 3600000 && (windowSales || !rows.length);
@@ -311,6 +360,16 @@ export function bestEvidenceForEntry(
     best.observedWindows = windows;
     best.windowCountIsLowerBound = Object.values(windows).some(window => window.windowCountIsLowerBound);
   }
+  if (best && matches) {
+    best.selectedSearches = Object.fromEntries(runs.map(run => [
+      verifiedResearchWindow(run, now).duration, { query: run.query, capturedAt: run.capturedAt },
+    ]));
+  }
+  if (best && limited?.length) {
+    best.limitedSearchWindows = limited;
+    if (limited.includes(365)) best.annualListingBenchmark = null;
+    if (best.status === "no_rows") best.totalSoldCount = best.oneSellerSoldCount = null;
+  }
   return (
     best ?? {
       aggregatePeriodDays: null,
@@ -335,32 +394,6 @@ export function bestEvidenceForEntry(
   );
 }
 
-export function parseProductResearchRow(row) {
-  const cells = row?.cells ?? [];
-  const avgPaidShipping = money(row?.avgPaidShipping ?? row?.avgShipping ?? cells[3]);
-  const freeMatch = String(cells[3] ?? "").match(/(\d+(?:\.\d+)?)%\s*Free shipping/i);
-  const freeShippingPercent = row?.freeShippingPercent ?? (freeMatch ? Number(freeMatch[1]) : null);
-  // eBay's tooltip explicitly excludes free-shipping sales from Avg shipping.
-  // Apply the displayed free-shipping share before adding shipping to proceeds.
-  const avgShipping = avgPaidShipping !== null && freeShippingPercent !== null
-    ? roundMoney(avgPaidShipping * (1 - Math.min(100, Math.max(0, freeShippingPercent)) / 100))
-    : avgPaidShipping;
-  return {
-    avgPaidShipping,
-    freeShippingPercent,
-    avgShipping,
-    avgSoldPrice: (row?.currency && row.currency !== "USD") || /(?:[£€¥]|\b(?:CAD|AUD|GBP|EUR|JPY)\b|(?:C|AU)\$)/i.test(row?.avgSoldPrice ?? cells[2])
-      ? null : money(row?.avgSoldPrice ?? cells[2]),
-    dateLastSold: isoDate(row?.dateLastSold ?? cells[7]),
-    itemUrl: cleanText(row?.itemUrl ?? row?.href ?? row?.url),
-    itemSales: money(row?.itemSales ?? cells[5]),
-    ...(row?.itemIdentityEvidence ? { itemIdentityEvidence: row.itemIdentityEvidence } : {}),
-    ...(row?.listingLinkUnavailable === true ? { listingLinkUnavailable: true, cells: row.cells } : {}),
-    title: rowTitle(row),
-    totalSold: wholeNumber(row?.totalSold ?? cells[4]),
-  };
-}
-
 /** Recheck the saved rows; old prices and quantities describe the old edition. */
 export function resetPressingSoldEvidence(find) {
   return { ...find, averageSoldPrice: null, averageSoldShipping: null, totalSoldCount: null,
@@ -375,8 +408,33 @@ export function resetPressingActiveEvidence(find) {
   return reset;
 }
 
-export function productResearchRowMatchScore(find, rowTitleValue) {
+// A query can drop any subtitle for discovery. A sale may omit only a
+// redundant artist credit or a disc-count suffix proven by the source.
+function fallbackReleaseTitle(find) {
+  const title = normalizeCanonicalResearchTitle(withoutLeadingArtist(find.title, find.artist) || find.title);
+  const credit = title.match(/^(.+?)\s+an album by (.+)$/i);
+  if (credit && researchQueryKey(credit[2]) === researchQueryKey(find.artist)) return credit[1];
+  if (/\bdouble\s+vinyl\b/i.test(find.sourceListingTitle)) return title.replace(/\s+double$/i, "");
+  return title;
+}
+
+function namesRelease(find, listing) {
+  const words = value => String(value).normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "")
+    .match(/[\p{L}\p{N}]+/gu)?.filter(word => word !== "and") ?? [];
+  const artist = words(find.artist);
+  const title = words(find.title);
+  const actual = words(listing);
+  return artist.length && title.length && containsContiguousTokens(actual, artist) &&
+    containsContiguousTokens(actual, title);
+}
+
+export function productResearchRowMatchScore(find, rowTitleValue, fallbackListing = null) {
   const rowTitle = cleanText(rowTitleValue);
+  const originalTitle = find.title;
+  if (fallbackListing !== null) {
+    find = { ...find, title: fallbackReleaseTitle(find), sourceListingTitle: find.sourceListingTitle || find.title };
+    if (!namesRelease(find, fallbackListing)) return 0;
+  }
   // Quantity of discs in one album is legitimate. A LOT or a list of albums
   // is not an exact single-release comparable, even when title tokens match.
   if (/\b(?:lps?|vinyl|records?|albums?)\s+lot\b|\blot\s+(?:\d+|of)\b/i.test(rowTitle)) return 0;
@@ -392,19 +450,26 @@ export function productResearchRowMatchScore(find, rowTitleValue) {
     return 0;
 
   const originalCandidateText = cleanText(
-    `${find.artist ?? ""} ${find.title ?? ""} ${find.sourceListingTitle ?? ""} ${find.shopifyVariantTitle || find.variantTitle || ""} ${find.retailEditionText ?? ""}`,
+    `${find.artist ?? ""} ${originalTitle ?? ""} ${find.sourceListingTitle ?? ""} ${find.shopifyVariantTitle || find.variantTitle || ""} ${find.retailEditionText ?? ""}`,
   );
-  if (hasIncompatibleRecordFormat(originalCandidateText, rowTitle)) return 0;
+  const formatText = value => fallbackListing === null ? value : value.replace(/\bdouble\s+vinyl\b/gi, "2LP");
+  if (hasIncompatibleRecordFormat(formatText(originalCandidateText), formatText(rowTitle))) return 0;
   if (hasUnconfirmedPressing(originalCandidateText, rowTitle)) return 0;
   const releaseName = `${find.artist ?? ""} ${normalizeCanonicalResearchTitle(find.title ?? "")}`;
   const candidateEdition = extractEditionIdentity(
-    `${find.sourceListingTitle || releaseName} ${find.shopifyVariantTitle || find.variantTitle || ""} ${find.retailEditionText ?? ""}`, releaseName,
+    formatText(`${find.sourceListingTitle || releaseName} ${find.shopifyVariantTitle || find.variantTitle || ""} ${find.retailEditionText ?? ""}`), releaseName,
   );
-  const rowEdition = extractEditionIdentity(rowTitle, releaseName);
+  const rowEdition = extractEditionIdentity(formatText(rowTitle), releaseName);
   const expected = pressingFacts(originalCandidateText, find.barcode);
   const actual = pressingFacts(rowTitle);
   if (pressingConflict(expected, actual, sameDistinctiveVariant(candidateEdition, rowEdition))) return 0;
   const sameCode = expected.codes.length === 1 && expected.codes[0] === actual.codes[0];
+  if (fallbackListing !== null) {
+    if (!sameCode && !sameDistinctiveVariant(candidateEdition, rowEdition)) return 0;
+    if (candidateEdition.signals.some(signal => !rowEdition.signals.includes(signal)) ||
+        rowEdition.signals.some(signal => !candidateEdition.signals.includes(signal))) return 0;
+    if (!sameCode && /\bexclusive\b/i.test(originalCandidateText) !== /\bexclusive\b/i.test(rowTitle)) return 0;
+  }
   if (candidateEdition.retailerExclusive !== rowEdition.retailerExclusive &&
       !(sameCode && candidateEdition.retailerExclusive && !rowEdition.retailerExclusive)) return 0;
   if (find.requireFastTurn && candidateEdition.format !== rowEdition.format &&
@@ -489,15 +554,17 @@ export function researchVariants(find) {
   return researchVariantDetails(find).map((variant) => variant.query);
 }
 
-export function researchCheckpointComplete(planEntry, entry, now = new Date(), firstWindowDays = 90) {
+export function researchCheckpointComplete(planEntry, entry, now = new Date(), firstWindowDays = 90, runId) {
   const successful = new Set(
     (entry?.runs ?? [])
       .filter((run) => {
         const quality = assessSoldCapture(run, now);
+        if (run.searchFor != null && (firstWindowDays !== 365 || entry.findId !== planEntry.findId ||
+            fallbackIndex(planEntry.searchProfile, runId, run, quality) < 1)) return false;
         return quality.searchComplete && quality.periodDays === firstWindowDays &&
           (firstWindowDays !== 365 || currentDailyCapture(run, now));
       })
-      .map((run) => researchQueryKey(run.query)),
+      .map((run) => researchQueryKey(run.searchFor ? planEntry.variants[0].query : run.query)),
   );
   return (
     planEntry.variants.length > 0 &&
@@ -609,17 +676,6 @@ function meaningfulArtist(value) {
   return artist;
 }
 
-function rowTitle(row) {
-  return cleanText(
-    row?.title ||
-      String(row?.cells?.[0] || "")
-        .split("\n")
-        .filter(Boolean)
-        .pop() ||
-      "",
-  );
-}
-
 function usefulTokens(value) {
   return cleanText(value)
     .toLowerCase()
@@ -647,7 +703,8 @@ function withoutLeadingArtist(value, artist) {
   if (!artist) return title;
   const normalizedTitle = cleanText(title).toLowerCase();
   const normalizedArtist = cleanText(artist).toLowerCase();
-  if (!normalizedTitle.startsWith(normalizedArtist)) return title;
+  if (!normalizedTitle.startsWith(normalizedArtist) ||
+      !/^\s*[:–—-]\s*/.test(title.slice(artist.length))) return title;
   return title.slice(artist.length).replace(/^[\s:–—-]+/, "");
 }
 
@@ -862,28 +919,6 @@ function confidenceForScore(score) {
   return null;
 }
 
-function money(value) {
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  const match = String(value ?? "").match(/\$?\s*([0-9,]+(?:\.[0-9]{1,2})?)/);
-  return match ? Number(match[1].replace(/,/g, "")) : null;
-}
-
-function wholeNumber(value) {
-  const parsed = Number(
-    String(value ?? "")
-      .replace(/,/g, "")
-      .trim(),
-  );
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
-}
-
-function isoDate(value) {
-  if (!value) return null;
-  const direct = new Date(String(value));
-  if (!Number.isNaN(direct.getTime())) return direct.toISOString().slice(0, 10);
-  return null;
-}
-
 function cleanQuery(value) {
   return cleanText(value)
     .replace(/[\u2013\u2014]|[â€“â€”]/g, " ")
@@ -892,20 +927,7 @@ function cleanQuery(value) {
     .trim();
 }
 
-function cleanText(value) {
-  return String(value ?? "")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function finiteOr(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
-}
-
-function roundMoney(value) {
-  return Math.round(value * 100) / 100;
 }

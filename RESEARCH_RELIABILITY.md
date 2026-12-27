@@ -1,5 +1,9 @@
 # Retail research reliability
 
+## Vinyl scanner recovery (2026-12-27)
+
+For scheduled scans, follow [the daily operating guide](DAILY_RETAIL_OPERATIONS.md). Keep diagnostics private and work through verification before claiming recovery. Earlier procedures below are reference material.
+
 The daily runner researches a bounded shortlist of current offers so discovery can finish while prices are relevant. It must complete the selected cohort before publishing a verified report. Finding an offer, completing its searches, matching its pressing, and proving its economics are separate outcomes.
 
 ## Failure modes repaired

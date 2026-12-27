@@ -115,7 +115,7 @@ export async function retailOperations(
   const input = body as Record<string, unknown>;
   if (
     !input ||
-    !["running", "research", "published", "partial", "failed"].includes(
+    !["running", "research", "published", "partial", "recovering", "failed"].includes(
       String(input.status),
     ) ||
     !/^[a-z0-9._-]{3,128}$/i.test(String(input.runId))
@@ -130,7 +130,7 @@ export async function retailOperations(
   const value = {
     version: 1,
     ...([1,2,3].includes(Number(input.backupSlot)) ? { backupSlot: Number(input.backupSlot) } : {}),
-    ...(input.attempt ? { attempt: Math.min(3, bounded(input.attempt)), proof, recheckPending: input.recheckPending === true } : {}),
+    ...(input.attempt ? { attempt: bounded(input.attempt), proof, recheckPending: input.recheckPending === true } : {}),
     runId: input.runId,
     status: input.status,
     mode: input.mode === "full" ? "full" : "refresh",
@@ -145,7 +145,7 @@ export async function retailOperations(
       : (previous?.lastPublishedAt ?? null),
     message:
       input.status === "failed"
-        ? "The latest scan did not publish. Older observations retain their original verification times."
+        ? "Recovery pending. Previous observations keep their original dates."
         : null,
   };
   if (
@@ -196,11 +196,17 @@ function boundedResearchProgress(value: unknown) {
   const completed = Math.min(planned, bounded(input.completed));
   const validated = Math.min(completed, bounded(input.validated));
   const noRows = Math.min(completed - validated, bounded(input.noRows));
+  const limitedCoverage = Math.min(completed, bounded(input.limitedCoverage));
   const failed = Math.min(planned - validated - noRows, bounded(input.failed));
   const pending = Math.max(bounded(input.pending), planned - validated - noRows - failed);
   const outsidePlan = bounded(input.outsidePlan);
   const complete = planned > 0 && completed === planned && validated + noRows === planned && failed === 0 && pending === 0 && outsidePlan === 0;
-  return { excluded: bounded(input.excluded), selected: planned + bounded(input.excluded), coverage: !complete || bounded(input.excluded) ? "partial" : "complete", planned, completed, validated, noRows, failed, pending: Math.min(planned, pending), researchedRows: bounded(input.researchedRows), limit: planned, outsidePlan, complete, status: planned === 0 ? "not_needed" : complete ? "complete" : "incomplete" };
+  return { excluded: bounded(input.excluded), selected: planned + bounded(input.excluded),
+    coverage: !complete || bounded(input.excluded) || limitedCoverage ? "partial" : "complete",
+    ...(limitedCoverage ? { limitedCoverage } : {}),
+    planned, completed, validated, noRows, failed, pending: Math.min(planned, pending),
+    researchedRows: bounded(input.researchedRows), limit: planned, outsidePlan, complete,
+    status: planned === 0 ? "not_needed" : complete ? "complete" : "incomplete" };
 }
 function boundedResearchQueue(value: unknown) {
   if (!value || typeof value !== "object") return null;

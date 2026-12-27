@@ -7,6 +7,20 @@ const fail = (find, reason, now, unavailable = false) => ({
   retailVerification:{status:unavailable ? 'unavailable' : 'failed',reason,checkedAt:now},
 });
 
+// Discovery links can include search decoration that getItem strips. Keep
+// the original bound URL only after the exact item, variant and cost checks.
+export function sameSearchLink(find, quote) {
+  if (!find.ebayItemId || find.ebayItemId !== quote.ebayItemId ||
+      find.purchasePrice !== quote.purchasePrice || !find.sourceUrl) return false;
+  try {
+    const url = new URL(find.sourceUrl);
+    if (url.protocol !== "https:" || url.hostname !== "www.ebay.com" ||
+        url.username || url.password || url.hash || !url.pathname.startsWith("/itm/")) return false;
+    for (const key of ["_skw","hash"]) url.searchParams.delete(key);
+    return url.href === quote.sourceUrl;
+  } catch { return false; }
+}
+
 /** Refresh acquisition evidence only. Keep sold research and record identity unchanged. */
 export function verifiedEbayOffer(find, detail, options = {}) {
   const now = options.now ?? new Date().toISOString();
@@ -28,6 +42,7 @@ export function verifiedEbayOffer(find, detail, options = {}) {
   const quote = assessEbayPurchaseItem(detail,{},options);
   if (!quote.accepted) return reject(quote.reason,quote.reason === 'unavailable');
   return {...find,...quote.candidate,id:find.id,artist:find.artist,title:find.title,
+    ...(sameSearchLink(find,quote.candidate) ? {sourceUrl:find.sourceUrl} : {}),
     costs:{...find.costs,inboundShipping:0},available:true,stockStatus:'in_stock',capturedAt:now,
     quantityAvailable:stock.estimatedRemainingQuantity ?? stock.estimatedAvailableQuantity ?? null,
     purchasePriceUsd:quote.candidate.purchasePrice,shippingDestinationVerified:true,
