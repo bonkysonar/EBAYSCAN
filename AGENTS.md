@@ -1,5 +1,9 @@
 # Record Scanner agent guidance
 
+## Vinyl scanner recovery · 2026-12-27
+
+The [daily operating guide](DAILY_RETAIL_OPERATIONS.md) governs vinyl retail automation. One local schedule owns scanning, recovery, Google and Reddit discovery, and trial review. Keep failures private, diagnose the cause, apply a safe correction and verify the result independently. Report a repair only after the evidence confirms it. Preserve the last verified findings and original timestamps. Keep blocked records unpriced and continue independent reviews.
+
 Read `CODEX_RULES.md` before changing this repository.
 
 For vinyl-lot work, also read `VINYL_LOT_LEARNING.md`. Pending user feedback is stored locally under `%LOCALAPPDATA%\RecordScanner\vinyl-lot-feedback\inbox` and may be supplied as an explicit absolute path in a task.

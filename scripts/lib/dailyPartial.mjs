@@ -87,14 +87,38 @@ export function activeExclusions(draft, plan, result, now = Date.now()) {
 }
 
 const read = path => JSON.parse(readFileSync(path, "utf8"));
-export function installExclusions(context, draft, plan, exclusions) {
+
+// A new listing/pressing at the last retailer refresh invalidates the
+// corresponding search binding. Keep the verified siblings and replan them.
+export function refreshedExclusions(draft, plan, final, now = Date.now()) {
+  if (!draft.profitHunt || draft.researchFirstWindowDays !== 365 ||
+      final.runId !== draft.runId || plan.runId !== draft.runId ||
+      !currentDailyCapture({capturedAt:final.curatedAt}, now)) return [];
+  const {included} = researchSelection(draft);
+  const rows = final.finds.filter(r=>r.opportunityType !== "sitewide_sale");
+  if (rows.length !== included.length || !included.every(r=>rows.some(f=>f.id===r.id))) return [];
+  const skips = [];
+  for (const find of included) {
+    const row = rows.find(r=>r.id===find.id);
+    if (row.ebayResearchSearchComplete && ["validated","no_rows"].includes(row.ebayResearchStatus)) continue;
+    if (row.decision === "BUY" || row.retailVerification?.status !== "verified" ||
+        row.sourceId !== find.sourceId || candidateIdentity(row) === candidateIdentity(find) ||
+        !currentDailyCapture({capturedAt:row.retailVerification.checkedAt}, now) ||
+        !plan.completed.some(t=>t.periodDays === 365 && t.findIds.includes(row.id) &&
+          currentDailyCapture({capturedAt:t.acceptedAt}, now))) return [];
+    skips.push(exclusionFor(draft,find,"unverifiable_edition",row.retailVerification.checkedAt));
+  }
+  return skips.length === rows.length ? [] : skips;
+}
+
+export function installExclusions(context, draft, plan, exclusions, refreshed) {
   if (!exclusions.length || !context.localOnly || context.runId !== draft.runId || context.validatedAt ||
       context.publishedAt || digest(read(context.draftPath)) !== digest(draft) ||
       digest(read(context.planPath)) !== digest(plan)) throw Error("Stale partial workflow");
   const next = { ...draft, researchExclusions:[...(draft.researchExclusions ?? []), ...exclusions] };
   if (!researchSelection(next).included.length) throw Error("No selected offers were researched");
   const archive = join(dirname(context.draftPath), "before-skip-" + context.runId + "-" + next.researchExclusions.length + ".json");
-  if (!existsSync(archive)) atomicJson(archive, { draft, plan, checkpoint:read(context.checkpointPath), exclusions });
+  if (!existsSync(archive)) atomicJson(archive, { draft, plan, checkpoint:read(context.checkpointPath), exclusions, refreshed });
   if (digest(read(archive).exclusions) !== digest(exclusions)) throw Error("Conflicting partial workflow archive");
   atomicJson(context.draftPath, next);
 }
@@ -112,6 +136,12 @@ export function assertPartialFinal(state, draft, final, now = Date.now(), contex
         (row.decision !== "BUY" || row.gates?.fastTurn === true)))) throw Error("Incomplete partial report");
   for (const row of excluded) {
     const find = draft.researchCandidates.find(candidate => candidate.id === row.findId);
+    if (context && row.reason === "unverifiable_edition") {
+      const path = join(dirname(context.draftPath), "before-skip-" + draft.runId + "-" + excluded.length + ".json");
+      const archive = existsSync(path) && read(path);
+      if (archive?.refreshed && digest(archive.draft.researchCandidates.map(candidateIdentity)) === digest(manifest.selection) &&
+          refreshedExclusions(archive.draft, archive.plan, archive.refreshed, now).some(skip=>digest(skip)===digest(row))) continue;
+    }
     if (row.reason === "unverifiable_active") {
       if (find.ebayActiveSearchStatus === "failed" && find.ebayActiveSearchUpdatedAt === row.reviewedAt &&
           currentDailyCapture({capturedAt:row.reviewedAt}, now)) continue;

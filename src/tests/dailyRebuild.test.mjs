@@ -27,10 +27,10 @@ describe("morning service and independent readback", () => {
     expect(dailyHealth(null, null, now + 14*60000).status).toBe("missing_start");
     expect(dailyHealth({ ...status, status: "running" }, null, now + 5*60000).status).toBe("stalled");
     expect(dailyHealth({ ...status, status: "running" }, null, after).status).toBe("overdue");
-    expect(dailyHealth({ ...status, status: "failed", attempt: 3 }, null, after).status).toBe("failed");
+    expect(dailyHealth({ ...status, status: "failed", attempt: 3 }, null, after).status).toBe("waiting_repair");
     expect(dailyHealth(status, report, after).verified).toBe(true);
     expect(dailyHealth(status, {...report, latestUpdateResearchProgress:{...progress,limitedCoverage:1}}, after))
-      .toMatchObject({verified:true,status:"verified_partial",skipped:0});
+      .toMatchObject({verified:false,deliveryVerified:true,status:"verified_partial",skipped:0});
     expect(dailyHealth(status, { ...report, createdAt: "2026-12-15T13:30:00Z" }, after).verified).toBe(false);
     expect(dailyHealth(status, { ...report, publication: { ...proof, inputHash: "0".repeat(64) } }, after).verified).toBe(false);
     expect(dailyHealth({ ...status, recheckPending: true }, report, after).verified).toBe(false);

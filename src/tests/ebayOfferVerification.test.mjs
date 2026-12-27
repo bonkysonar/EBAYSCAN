@@ -8,6 +8,13 @@ const env = {EBAY_BROWSE_ACCESS_TOKEN:'test-token',EBAY_DELIVERY_POSTAL_CODE:'12
 const json = (payload,status = 200) => new Response(JSON.stringify(payload),{status,headers:{'content-type':'application/json'}});
 
 describe('final eBay acquisition refresh', () => {
+  it('preserves a bound discovery link only for the same listing when search decoration disappears', () => {
+    const prior = {...find, purchasePrice:21, sourceUrl:detail.itemWebUrl+'?_skw=album&hash=abc'};
+    expect(verifiedEbayOffer(prior,detail,options).sourceUrl).toBe(prior.sourceUrl);
+    for (const suffix of ['/other','?var=12','#different'])
+      expect(verifiedEbayOffer({...prior,sourceUrl:detail.itemWebUrl+suffix},detail,options).sourceUrl).toBe(detail.itemWebUrl);
+    expect(verifiedEbayOffer({...prior,purchasePrice:15},detail,options).sourceUrl).toBe(detail.itemWebUrl);
+  });
   it('refreshes exact price plus shipping and availability while preserving sold evidence and candidate identity', () => {
     const updated = verifiedEbayOffer(find,detail,options);
     expect(updated).toMatchObject({id:find.id,artist:find.artist,title:find.title,purchasePrice:21,sourceItemPrice:18,sourceShippingPrice:3,purchasePriceIncludesShipping:true,capturedAt:now,quantityAvailable:2,purchaseOfferVerification:'official_api',costs:{inboundShipping:0},retailVerification:{status:'verified'}});

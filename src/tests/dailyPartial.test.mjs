@@ -121,15 +121,15 @@ describe("partial delivery is verifiable separately from a full trial day",()=>{
   });
   it("matches both receipts and all counts, including a replacement which also failed",()=>{
     const {status,report,queue,progress}=resolved();
-    expect(dailyHealth(status,report,now)).toMatchObject({verified:true,status:"verified_partial",completed:2,selected:3,skipped:1,skippedLabels:["Group — two"]});
+    expect(dailyHealth(status,report,now)).toMatchObject({verified:false,deliveryVerified:true,status:"verified_partial",completed:2,selected:3,skipped:1,skippedLabels:["Group — two"]});
     const replacement={...status,backupSlot:2};
     expect(dailyHealth(replacement,report,now).verified).toBe(false);
-    expect(dailyHealth(replacement,{...report,backupResearch:{slot:2,outcome:"blocked_unpriced"}},now).verified).toBe(true);
+    expect(dailyHealth(replacement,{...report,backupResearch:{slot:2,outcome:"blocked_unpriced"}},now).deliveryVerified).toBe(true);
     for(const change of [{researchExclusions:[]},{researchExclusions:[{...report.researchExclusions[0],runId:"wrong"}]},
       {finds:[{id:"two"}]},{latestUpdateResearchProgress:{...progress,noRows:0,validated:2}},
       {latestUpdateResearchQueue:{...queue,pending:1}},{latestUpdateResearchQueue:{...queue,excluded:0}},
       {publication:{...report.publication,inputHash:"c".repeat(64)}}])
-      expect(dailyHealth(status,{...report,...change},now).verified).toBe(false);
+      expect(dailyHealth(status,{...report,...change},now).deliveryVerified).toBe(false);
     expect(dailyHealth({...status,recheckPending:true},report,now).verified).toBe(false);
     expect(completeResearch(progress,queue)).toBe(false);
   });

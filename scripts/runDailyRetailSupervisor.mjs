@@ -1,6 +1,6 @@
 import { assertBackupFinal, checkBackupSelection, chooseBackup, installBackup } from "./lib/dailyBackup.mjs";
 import { assertPartialFinal, installExclusions, isolatedExclusions } from "./lib/dailyPartial.mjs";
-import { dailyMetrics, digest, frozenSelection, missingReceipts, recordBlockedTask, recoveryPlan } from "./lib/dailyRecovery.mjs";
+import { assertDailyProducts, dailyMetrics, digest, frozenSelection, missingReceipts, recordBlockedTask, recoveryPlan } from "./lib/dailyRecovery.mjs";
 import { admittedSourceIds, researchProgress } from "./lib/retailWorkflowState.mjs";
 import { verifyRelease, runProbes } from "./lib/workerPreflight.mjs";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
@@ -277,6 +277,7 @@ async function publish(context, deadline) {
   const final = load(context.finalPath);
   const draft = load(context.draftPath);
   assertBackupFinal(state, draft, final);
+  assertDailyProducts(draft, final);
   state.manifest ??= frozenSelection(draft);
   state.metrics = dailyMetrics(final, state.activeManifest ?? state.manifest);
   state.progress = final.researchProgress;
@@ -284,7 +285,7 @@ async function publish(context, deadline) {
   state.updated = context.updatedSourceCount;
   if (state.manifest.selection.length !== final.researchProgress.selected)
     throw Error("Research incomplete for the selected offers");
-  if (!state.metrics.full || draft.researchExclusions?.length || final.researchExclusions?.length)
+  if (final.researchProgress.planned !== 3 || draft.researchExclusions?.length || final.researchExclusions?.length)
     assertPartialFinal(state, draft, final, Date.now(), context);
   if (!state.manifest.selection.length) throw Error("No selected offers for daily research");
   state.coverage = { selected: final.researchProgress.selected, excluded: final.researchProgress.excluded ?? 0,
@@ -425,7 +426,7 @@ function syncLocalPublication() {
 async function syncHostedStatus() {
   const attempt = state.attempts.at(-1);
   if (!attempt || attempt.failure === "approval_denied") return;
-  const status = state.proof ? "partial" : attempt.endedAt ? "failed" :
+  const status = state.proof ? "partial" : attempt.endedAt ? "recovering" :
     attempt.stage === "discovery" ? "running" : "research";
   const runId = state.proof?.runId ?? state.runId ?? "daily-" + day;
   const startedAt = attempt.startedAt;
@@ -439,8 +440,10 @@ async function syncHostedStatus() {
   try {
     const read = async () => (await publicationRequest("/api/arbitrage/operations")).json();
     const previous = await read();
+    const sameCoverage = value => ["completed","validated","noRows","excluded","limitedCoverage","pending"]
+      .every(k=>(value.researchProgress?.[k]??0)===(state.progress?.[k]??0));
     if (state.proof && previous.runId === runId && matchesAttempt(previous, attempt) &&
-        previous.status === status &&
+        previous.status === status && sameCoverage(previous) &&
         previous.backupSlot === state.substitution?.slot &&
         previous.proof?.inputHash === state.proof.inputHash && previous.proof.payloadHash === state.proof.payloadHash &&
         previous.proof.publishedAt === state.proof.publishedAt && !!previous.recheckPending === !!state.recheckPending) {
@@ -456,7 +459,8 @@ async function syncHostedStatus() {
       state.hostedStatus = { key, recorded: result.runId === runId && result.status === status &&
         matchesAttempt(result, attempt) &&
         result.backupSlot === state.substitution?.slot &&
-        (!state.proof || result.proof?.payloadHash === state.proof.payloadHash) };
+        (!state.proof || (sameCoverage(result) && result.proof?.inputHash === state.proof.inputHash &&
+          result.proof?.payloadHash === state.proof.payloadHash && result.proof?.publishedAt === state.proof.publishedAt)) };
     }
   } catch (error) { state.hostedStatus = { recorded: false, reason: failureCode(error, "status") }; }
   save();

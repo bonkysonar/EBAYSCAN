@@ -1,5 +1,6 @@
 import { latestRetailScan } from "./lib/latestRetailScan.mjs";
-import { activeExclusions, installExclusions } from "./lib/dailyPartial.mjs";
+import { activeExclusions, installExclusions, refreshedExclusions } from "./lib/dailyPartial.mjs";
+import { assertDailyProducts } from "./lib/dailyRecovery.mjs";
 import {
   existsSync,
   readFileSync,
@@ -313,12 +314,25 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
         }
       }
     }
-    const result = run(
-      ["scripts/curateRetailArbitrageRun.mjs", context.draftPath, research],
-      true,
-    );
-    const curated = JSON.parse(result.stdout);
-    const final = JSON.parse(readFileSync(curated.finalPath, "utf8"));
+    function curate() {
+      const result = run(["scripts/curateRetailArbitrageRun.mjs", context.draftPath, research], true);
+      const curated = JSON.parse(result.stdout);
+      return {curated, final:JSON.parse(readFileSync(curated.finalPath,"utf8"))};
+    }
+    let {curated,final} = curate();
+    if (context.dailyDealDate && draft.profitHunt && !savedResearch) {
+      const checked = JSON.parse(readFileSync(context.draftPath,"utf8"));
+      const plan = JSON.parse(readFileSync(context.planPath,"utf8"));
+      const skips = refreshedExclusions(checked,plan,final);
+      if (skips.length) {
+        installExclusions(context,checked,plan,skips,final);
+        prepareResearchPlan();
+        context.researchProgress = researchProgress(JSON.parse(readFileSync(context.draftPath,"utf8")),
+          readCheckpoint(checkpointPath,draft.runId));
+        assertResearchReady(context.researchProgress,context.researchQueue);
+        ({curated,final} = curate());
+      }
+    }
     if (final.runId !== draft.runId)
       throw new Error("Curation returned the wrong run.");
     const partial =
@@ -327,6 +341,8 @@ if (!args.has("finish") && !args.has("full") && !standaloneRefresh) {
     if (partial) final.sourceUpdateVersion = 1;
     final.researchProgress = context.researchProgress;
     final.researchQueue = context.researchQueue;
+    if (context.dailyDealDate && draft.profitHunt)
+      assertDailyProducts(JSON.parse(readFileSync(context.draftPath, "utf8")), final);
     atomicJson(curated.finalPath, final);
     run([
       "scripts/uploadLatestArbitrageFinds.mjs",

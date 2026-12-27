@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { ArbitrageImportPayload, ArbitrageResearchProgress, ArbitrageResearchQueue } from "../lib/arbitrage/types";
 type Attempt = {
   status: string;
+  attempt?: number;
   updatedAt?: string;
   startedAt?: string;
   sourceCount?: number;
@@ -61,11 +62,8 @@ export function RetailScanStatus({
       </strong>
       <p>
         Latest report: {date(payload?.publishedAt ?? payload?.createdAt)}.
-        Latest attempt: {date(attempt?.startedAt)}
-        {attempt
-          ? ` · ${interrupted ? "interrupted or overdue" : attempt.status}`
-          : ""}
-        .
+        {!attempt?.attempt && attempt && <span> Latest check: {date(attempt.startedAt)}
+          {interrupted || attempt.status === "failed" ? " · Recovery pending" : ""}.</span>}
       </p>
       {payload?.sourceUpdates ? (
         <p>
@@ -77,7 +75,7 @@ export function RetailScanStatus({
             : `${payload.sourceUpdates.updatedSourceIds.length} sources updated; other observations retain their original dates.`}
         </p>
       ) : null}
-      {attempt?.message ? <p role="status">{attempt.message}</p> : null}
+      {attempt?.message && !attempt.attempt && attempt.status !== "failed" ? <p role="status">{attempt.message}</p> : null}
       {payload?.researchCoverage?.limitedCoverage ? (
         <p role="status">Limited search coverage for {payload.researchCoverage.limitedCoverage} {payload.researchCoverage.limitedCoverage === 1 ? "offer" : "offers"}. Some searches could not be verified. Demand remains unknown for those windows.</p>
       ) : null}
@@ -99,7 +97,7 @@ export function RetailScanStatus({
           {" "}{payload.researchCohort.deferred} were outside this research shortlist; they are not completed checks.
         </p>
       ) : null}
-      {attempt?.researchProgress ? <ResearchSummary label="Latest attempt" progress={attempt.researchProgress} /> : null}
+      {!attempt?.attempt && attempt?.researchProgress && attempt.status !== "failed" ? <ResearchSummary label="Latest attempt" progress={attempt.researchProgress} /> : null}
       {queue ? (
         <p aria-label="Research queue">
           {queue.distinctQueries} distinct album searches across {queue.offers} offers. {queue.reused} date-window captures reused; {queue.repair} need capture repair; {queue.refresh} need fresh evidence; {queue.pending} await research. {queue.scheduled} searches queued now; {queue.retryLater} retry later; {queue.editionReviews} need edition identification.
@@ -110,6 +108,7 @@ export function RetailScanStatus({
 }
 
 function ResearchSummary({ label, progress }: { label: string; progress: ArbitrageResearchProgress }) {
+  if (progress.limitedCoverage) return <p>{label} · {Math.max(0,progress.completed - progress.limitedCoverage)} of {progress.planned} fully reviewed. {progress.limitedCoverage} with limited coverage. Demand for missing searches remains unknown.</p>;
   if (!progress.planned) return <p>{label}: no product research in this update. {progress.excluded ? `${progress.excluded} offers excluded as unpriceable; no verified purchase recommendations from these exclusions.` : ""}</p>;
   return <p>{label} sold research: {progress.completed}/{progress.planned} offers researched; {progress.validated} with matching sales; {progress.noRows} without confirmed matching sales; {progress.pending} pending; {progress.failed} failed; {progress.outsidePlan} deferred. {progress.excluded ? `${progress.excluded} selected offers excluded as unpriceable; partial research coverage, not zero demand.` : ""}</p>;
 }

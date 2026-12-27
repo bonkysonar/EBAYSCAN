@@ -1,5 +1,9 @@
 ﻿# Handoff
 
+## Vinyl scanner recovery (2026-12-27)
+
+The [daily operating guide](DAILY_RETAIL_OPERATIONS.md) governs vinyl retail automation. One local schedule owns scanning, recovery, Google and Reddit discovery, and trial review. Keep failures private, diagnose the cause, apply a safe correction and verify the result independently. Report a repair only after the evidence confirms it. Preserve the last verified findings and original timestamps. Keep blocked records unpriced and continue independent reviews. The notes below describe the earlier handoff.
+
 Last updated: 2026-07-16
 
 ## Current State
@@ -327,4 +331,3 @@ The seller page can also import a saved browser snapshot CSV from the previous a
 To reduce eBay Browse 429s, seller analysis uses `searchProfile: "seller-pricing"` instead of the full scanner lookup. That profile skips Discogs, requests `sort=price`, caps each row at 50 returned active comps, and preserves eBay's reported active total count. The UI analyzes 25 pending rows per click, waits 2.5 seconds between rows, and auto-pauses when eBay returns 429.
 
 Seller listing loads are chunked through `POST /api/ebay/seller-listings` with `pageNumber` and `maxPages`. The browser client requests five Trading API pages at a time, which avoids Vercel function timeouts for inventories around 5,000 active listings.
-

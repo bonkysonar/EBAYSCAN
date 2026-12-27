@@ -88,7 +88,7 @@ describe("continuous daily repair", () => {
     expect(state.repair.status).toBe("pending");
     claimAttempt(state,"fifth",now + 3 * ATTEMPT_MS);
     recordPublication(state, proof, now + 3 * ATTEMPT_MS);
-    expect(state.repair.status).toBe("verified");
+    expect(state.repair.status).toBe("checking");
     expect(claimAttempt(state, "owner", now).action).toBe("published");
   });
   it("keeps a private diagnostic directive through repeated failures and resets it when the cause changes",()=>{

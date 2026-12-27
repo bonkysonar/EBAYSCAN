@@ -1,5 +1,9 @@
 # Test Plan
 
+## Vinyl scanner recovery (2026-12-27)
+
+Reproduce a stripped eBay search URL, a genuine variant change, a filter gap after a successful narrower search, an all-limited cohort, an unresolved final row, stale receipts, and a conflicting public status. Confirm no failed report, duplicate upload, premature resolution or trial credit. Exercise the single schedule across Pacific midnight and the trial deadline. Run npm test, node --test scripts/hunt/check.mjs, npm run build and the installed read-only inspection.
+
 ## Research reliability and source recovery
 
 Run `npm test` and `npm run build`. Verify a cohort larger than 240 completes across batches, and a rollover with only the prior checkpoint preserves fresh observed searches without refreshing timestamps. Pending query windows must prevent daily publication. Confirm visible-report coverage differs correctly from a zero-product partial attempt.

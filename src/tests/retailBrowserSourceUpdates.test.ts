@@ -193,9 +193,9 @@ describe("individual retailer browser offers at publication", () => {
     delete process.env.BLOB_READ_WRITE_TOKEN;
     const workspace = mkdtempSync(join(tmpdir(), "partial-daily-offer-"));
     workspaces.push(workspace);
-    const find = mutate(observedOffer(), { requireFastTurn:true });
+    const find = mutate(observedOffer(), { requireFastTurn:true, ebayResearchSearchComplete:true, ebayResearchStatus:"validated" });
     const incoming = { ...payload(find), researchFirstWindowDays:365 };
-    incoming.finds.push(mutate(find, {id:"second"}));
+    incoming.finds.push(mutate(find, {id:"second",ebayResearchStatus:"no_rows"}));
     if (backup) incoming.backupResearch = {slot:2, outcome:"blocked_unpriced"};
     incoming.researchProgress = {planned:2, completed:2, validated:1, noRows:1, failed:0, pending:0,
       researchedRows:1, limit:2, outsidePlan:0, complete:true, status:"complete", selected:3, excluded:1};
@@ -206,6 +206,9 @@ describe("individual retailer browser offers at publication", () => {
       reviewedAt:now, recoveryAttempted:true, evidenceVerified:false}];
     expect(() => assertFinalArbitragePayload({...incoming, researchExclusions:[]})).toThrow(/partial/);
     expect(() => assertFinalArbitragePayload({...incoming, finds:[find]})).toThrow(/partial/);
+    await expect(uploadArbitrageFinds(workspace,{...incoming,finds:[find,mutate(incoming.finds[1],
+      {ebayResearchStatus:"pending",ebayResearchSearchComplete:false})]},"test-retailer-offer-token"))
+      .rejects.toThrow(/totals/);
     await uploadArbitrageFinds(workspace, incoming, "test-retailer-offer-token");
     const latest = await readLatestArbitrageFinds(workspace);
     if (latest.status !== "available") throw new Error("Expected publication");

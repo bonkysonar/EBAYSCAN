@@ -235,6 +235,10 @@ describe("daily query recovery", () => {
       expect(recoveryPlan(plan,state).next).toMatchObject({optional:true,search});
       block(plan,state);
     }
+    for (const search of searches.slice(1)) {
+      expect(recoveryPlan(plan,state).next).toMatchObject({strategy:"fresh_tab_recheck",search});
+      block(plan,state);
+    }
     expect(recoveryPlan(plan,state)).toMatchObject({next:null,blocked:0});
     expect(state.blocks).toBeUndefined();
     const failures=searches.slice(1).map(s=>({...capture(s,[]),status:"failed",condition:null,complete:false}));

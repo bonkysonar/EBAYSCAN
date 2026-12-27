@@ -48,6 +48,8 @@ export function repairPlan(state) {
     : ["research_ownership","writer_busy"].includes(reason) ? "verify_owner"
     : ["provider_rate_limit","transport_outage","provider_unavailable"].includes(reason) ? "probe_after_backoff"
     : last.stage === "publication" ? "reconcile_readback"
+    : reason === "limited_search" ? "recheck_missing_windows"
+    : reason === "final_mismatch" ? "compare_refreshed_listing"
     : ["capture_incomplete","edition_unresolved"].includes(reason) ? "repair_saved_search"
     : reason === "browser_disconnected" ? "reconnect_bound_browser"
     : "inspect_checkpoint";
@@ -69,7 +71,8 @@ export function recordPublication(state, proof, now) {
   state.proof = proof;
   const attempt = state.attempts.at(-1);
   if (attempt && !attempt.endedAt) Object.assign(attempt, { stage: "published", endedAt: stamp(now) });
-  if (state.repair) Object.assign(state.repair, { status: "verified", verifiedAt: stamp(now) });
+  // A write receipt alone cannot close an incident.
+  if (state.repair) Object.assign(state.repair, { status: "checking", publishedAt: stamp(now) });
 }
 
 // The hosted API historically capped the displayed attempt at three.
@@ -106,6 +109,8 @@ export function adoptSuccessor(state, prior, next, draft) {
 
 export function failureCode(error, stage) {
   const message = String(error?.message ?? error);
+  if (/All selected searches have limited coverage/i.test(message)) return "limited_search";
+  if (/Final research differs/i.test(message)) return "final_mismatch";
   if (/Active market checks unavailable/i.test(message)) return "active_checks_failed";
   if (/deadline elapsed/i.test(message)) return "worker_deadline";
   if (/Network probes failed/i.test(message)) return "transport_outage";

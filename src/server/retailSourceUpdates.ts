@@ -3,7 +3,7 @@ import { retailEligibility } from "../../scripts/lib/retailIdentity.mjs";
 import { reviewedRetailOfferIsCurrent } from "../../scripts/lib/reviewedRetailOffers.mjs";
 import { retailerBrowserOfferIsCurrent } from "../../scripts/lib/retailBrowserOfferEvidence.mjs";
 import { publishedResearchProgress } from "../lib/arbitrage/researchCoverage.mjs";
-import { partialResearch } from "../lib/arbitrage/dailyHealth.mjs";
+import { partialResearch, verifiedDailyRows } from "../lib/arbitrage/dailyHealth.mjs";
 
 const error = (message: string) =>
   Object.assign(new Error(message), { statusCode: 422 });
@@ -104,6 +104,9 @@ export function mergeVerifiedSourceUpdates(
       retailEligibility(f).eligible,
   );
   const partial = partialResearch(incoming.researchProgress, incoming.researchQueue, incoming);
+  if (incoming.researchFirstWindowDays === 365 && incoming.researchProgress?.selected &&
+      !verifiedDailyRows(incoming.researchProgress,newProducts))
+    throw error("Daily review totals must match each eligible refreshed album.");
   if (partial && newProducts.length !== incoming.researchProgress?.completed)
     throw error("The partial report must retain every completed, eligible product.");
   if (incoming.backupResearch && !partial && newProducts.length !== 3)

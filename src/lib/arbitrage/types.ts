@@ -582,6 +582,7 @@ export type ArbitrageImportPayload = {
   };
   backupResearch?: { slot: 1 | 2 | 3; outcome: "blocked_unpriced"; label?: string };
   latestUpdateResearchProgress?: ArbitrageResearchProgress;
+  researchFirstWindowDays?: number;
   latestUpdateResearchQueue?: ArbitrageResearchQueue;
   researchQueue?: ArbitrageResearchQueue;
   publicationMode?: "full" | "source_updates" | "evidence_updates";

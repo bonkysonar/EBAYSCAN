@@ -115,7 +115,7 @@ export async function retailOperations(
   const input = body as Record<string, unknown>;
   if (
     !input ||
-    !["running", "research", "published", "partial", "failed"].includes(
+    !["running", "research", "published", "partial", "recovering", "failed"].includes(
       String(input.status),
     ) ||
     !/^[a-z0-9._-]{3,128}$/i.test(String(input.runId))
@@ -130,7 +130,7 @@ export async function retailOperations(
   const value = {
     version: 1,
     ...([1,2,3].includes(Number(input.backupSlot)) ? { backupSlot: Number(input.backupSlot) } : {}),
-    ...(input.attempt ? { attempt: Math.min(3, bounded(input.attempt)), proof, recheckPending: input.recheckPending === true } : {}),
+    ...(input.attempt ? { attempt: bounded(input.attempt), proof, recheckPending: input.recheckPending === true } : {}),
     runId: input.runId,
     status: input.status,
     mode: input.mode === "full" ? "full" : "refresh",
@@ -145,7 +145,7 @@ export async function retailOperations(
       : (previous?.lastPublishedAt ?? null),
     message:
       input.status === "failed"
-        ? "The latest scan did not publish. Older observations retain their original verification times."
+        ? "Recovery pending. Previous observations keep their original dates."
         : null,
   };
   if (
