@@ -26,7 +26,7 @@ export type DealPick = {
   checked: string; tier: number; score: number; price?: number;
 };
 
-function bestFive(rows: DealPick[]) {
+function ranked(rows: DealPick[], limit: number) {
   const seen = new Set<string>();
   return rows.sort((a, b) => a.tier - b.tier || b.score - a.score ||
     (a.price ?? 0) - (b.price ?? 0) ||
@@ -35,10 +35,10 @@ function bestFive(rows: DealPick[]) {
       if (seen.has(row.key)) return false;
       seen.add(row.key);
       return true;
-    }).slice(0, 5);
+    }).slice(0, limit);
 }
 
-export function topAlbums(finds: ArbitrageScoredFind[], feedback: ReviewFeedback, settings: ArbitrageSettings, now: number) {
+export function topAlbums(finds: ArbitrageScoredFind[], feedback: ReviewFeedback, settings: ArbitrageSettings, now: number, limit = 5) {
   const rows: DealPick[] = [];
   for (const find of finds) {
     const sold = find.soldEvidence?.annualListingBenchmark;
@@ -48,15 +48,13 @@ export function topAlbums(finds: ArbitrageScoredFind[], feedback: ReviewFeedback
         !consideration(find, now, settings).qualifies || find.dismissedAt || find.learningSuppressed || recordOutcomeForFind(feedback, find)) continue;
     const landed = find.costLedger.landedCost;
     rows.push({ ...albumIdentity(find.artist, find.title), url, source: find.purchaseRetailerName || find.sourceName,
-      value: dollars.format(landed) + " landed", checked: sold.capturedAt, tier: 0, score: find.expectedNetProfit!,
+      value: dollars.format(landed) + " landed", checked: sold.capturedAt, tier: 0, score: find.expectedNetProfit!, price: landed,
       terms: `${sold.listingUnits} sold in one listing over 365 days · ${dollars.format(sold.averageSoldPrice)} average sold · ${dollars.format(sold.averageSoldPrice - landed)} spread · ${dollars.format(find.expectedNetProfit!)} est. net` });
   }
-  return bestFive(rows);
+  return ranked(rows, limit);
 }
 
-export function retailAlbumLeads(finds: ArbitrageScoredFind[], radar: RetailDealRadarPayload | null,
-  feedback: ReviewFeedback, now: number, markdowns: RetailMarkdownPayload | null = null) {
-  const rows: DealPick[] = [];
+export function retailLeadFilter(finds: ArbitrageScoredFind[], feedback: ReviewFeedback, now: number) {
   const excluded = new Set<string>();
   const unprofitablePrices = new Map<string, number>();
   for (const find of finds) {
@@ -72,6 +70,13 @@ export function retailAlbumLeads(finds: ArbitrageScoredFind[], radar: RetailDeal
       unprofitablePrices.set(url, find.purchasePriceUsd ?? find.purchasePrice);
     }
   }
+  return (row:{url:string;price?:number|null}) => !excluded.has(row.url) &&
+    (!unprofitablePrices.has(row.url) || (row.price != null && row.price < unprofitablePrices.get(row.url)!));
+}
+
+export function retailAlbumLeads(finds: ArbitrageScoredFind[], radar: RetailDealRadarPayload | null,
+  feedback: ReviewFeedback, now: number, markdowns: RetailMarkdownPayload | null = null, limit = 5) {
+  const rows: DealPick[] = [];
   if (current(markdowns, now) && markdowns?.evidenceScope === "in_stock_retail_markdowns") {
     for (const item of markdowns.items) {
       const url = publicDiscoveryUrl(item.url);
@@ -95,14 +100,13 @@ export function retailAlbumLeads(finds: ArbitrageScoredFind[], radar: RetailDeal
         terms: "Advertised price · resale unverified", checked: item.publishedAt, tier: 4, score: -item.advertisedPrice, price: item.advertisedPrice });
     }
   }
-  return bestFive(rows.filter(row => !excluded.has(row.url) &&
-    (row.price === undefined || row.price < (unprofitablePrices.get(row.url) ?? Infinity))));
+  return ranked(rows.filter(retailLeadFilter(finds,feedback,now)),limit);
 }
 
 const conditional = /\b(?:first (?:order|purchase)|newsletter|sign up|subscribe|members? only|new customers? only|free shipping only|expired|sale ended)\b/i;
 
 export function topSales(campaigns: NormalizedSaleCampaign[], radar: RetailCampaignRadarPayload | null,
-  feedback: ReviewFeedback, now: number) {
+  feedback: ReviewFeedback, now: number, limit = 5) {
   const rows: DealPick[] = [];
   const excluded = new Set<string>();
   const add = (store: string, link: string, label: string, scope: string, discount: number, upTo: boolean, checked: string, live: boolean) => {
@@ -133,5 +137,5 @@ export function topSales(campaigns: NormalizedSaleCampaign[], radar: RetailCampa
       add(item.retailer, item.url, item.label, scope, Number(match[2]), Boolean(match[1]), radar.checkedAt, true);
     }
   }
-  return bestFive(rows.filter(row => !excluded.has(row.url)));
+  return ranked(rows.filter(row => !excluded.has(row.url)), limit);
 }

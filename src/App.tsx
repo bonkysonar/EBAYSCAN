@@ -1,14 +1,12 @@
-import { TopDealsPage } from "./components/TopDeals";
+import { DealWorkspace } from "./components/hunt/DealWorkspace";
 import { useEffect, useMemo, useState } from "react";
 import { BulkBuyLedger } from "./components/BulkBuyLedger";
 import { CandidateListingList } from "./components/CandidateListingList";
 import { DecisionBanner } from "./components/DecisionBanner";
 import { PriceClusterSummary } from "./components/PriceClusterSummary";
 import { ReasonCodesPanel } from "./components/ReasonCodesPanel";
-import { RetailArbitrage } from "./components/RetailArbitrage";
 import { SearchInputPanel } from "./components/SearchInputPanel";
 import { SellerPriceAnalyzer } from "./components/SellerPriceAnalyzer";
-import { SiteWideSales } from "./components/SiteWideSales";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { VinylLotArtists } from "./components/VinylLotArtists";
 import { VinylLotFinder } from "./components/VinylLotFinder";
@@ -344,8 +342,10 @@ export function App() {
   const isBulkBuyRoute = route === "bulkBuy";
   const isVinylLotRoute = route === "vinylLots";
   const isVinylLotArtistsRoute = route === "vinylLotArtists";
-  const dealsRoute = ["arbitrage", "siteSales", "topDeals"].includes(route);
-  const pageTitle = route === "topDeals" ? "Top deals" : route === "arbitrage" ? "Retail arbitrage" : route === "siteSales" ? "Site-wide sales" : isBulkBuyRoute
+  if (route === "topDeals" || route === "arbitrage" || route === "siteSales") {
+    return <DealWorkspace page={route} />;
+  }
+  const pageTitle = isBulkBuyRoute
     ? "Bulk Buy Scanner"
     : isVinylLotRoute
       ? "Vinyl Lot Finder"
@@ -365,10 +365,10 @@ export function App() {
       <header className="app-header">
         <div>
           <h1>{pageTitle}</h1>
-          {!dealsRoute && <p>{pageSubtitle}</p>}
+          <p>{pageSubtitle}</p>
         </div>
         <nav className="app-nav" aria-label="App pages">
-          <a className={route === "topDeals" ? "active" : ""} href="#/top-deals">Top deals</a>
+          <a href="#/top-deals">Top deals</a>
           <a className={route === "scanner" ? "active" : ""} href="#/scanner">
             Scanner
           </a>
@@ -394,13 +394,11 @@ export function App() {
             Seller Price Analyzer
           </a>
           <a
-            className={route === "arbitrage" ? "active" : ""}
             href="#/retail-arbitrage"
           >
             Retail Arbitrage
           </a>
           <a
-            className={route === "siteSales" ? "active" : ""}
             href="#/site-wide-sales"
           >
             Site-wide Sales
@@ -424,18 +422,12 @@ export function App() {
         ) : null}
       </header>
 
-      {route === "topDeals" ? (
-        <TopDealsPage />
-      ) : route === "vinylLots" ? (
+      {route === "vinylLots" ? (
         <VinylLotFinder />
       ) : route === "vinylLotArtists" ? (
         <VinylLotArtists />
       ) : route === "seller" ? (
         <SellerPriceAnalyzer />
-      ) : route === "arbitrage" ? (
-        <RetailArbitrage />
-      ) : route === "siteSales" ? (
-        <SiteWideSales />
       ) : (
         <section
           className={`workbench-grid ${isBulkBuyRoute ? "bulk-buy-workbench" : "scanner-workbench"}`}
